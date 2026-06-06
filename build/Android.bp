@@ -58,28 +58,17 @@ bootstrap_go_package {
     pkgPath: "android/soong/cuttlefish",
     deps: [
         "blueprint",
+        "blueprint-gobtools",
+        "blueprint-proptools",
         "soong",
         "soong-android",
         "soong-cc",
     ],
     srcs: [
         "cvd-host-package.go",
+        "cuttlefish_enc.go",
     ],
     pluginFor: ["soong_build"],
-}
-
-// Allow cvd-host-package.go to read custom action config variables
-// from ctx.Config().VendorConfig("cvd")
-soong_config_module_type {
-    name: "cvd_host_package_customization",
-    module_type: "cvd_host_package",
-    config_namespace: "cvd",
-    value_variables: [
-        "custom_action_config",
-        "custom_action_servers",
-        "grub_config",
-        "launch_configs",
-    ],
 }
 
 // Start of generated qemu_aarch64_linux_gnu_binary
@@ -155,7 +144,6 @@ cvd_host_aarch64_swiftshader = [
 ]
 
 cvd_host_tools = [
-    "acloud_translator",
     "adb",
     "adb_connector",
     "allocd_client",
@@ -483,16 +471,16 @@ cvd_host_swiftshader_files = [
 genrule {
     name: "vk_lavapipe_icd.cf.json",
     srcs: [
-        ":mesa_vulkan_xml",
+        ":vk_api_xml",
     ],
     out: [
         "vk_lavapipe_icd.cf.json",
     ],
     tools: [
-        "vk_icd_gen",
+        "vk_icd_py_binary",
     ],
-    cmd: "python3 $(location vk_icd_gen) --api-version 1.4 --xml $(location :mesa_vulkan_xml) " +
-        "--lib-path ../../../../lib64/vulkan.lvp.so --out $(location vk_lavapipe_icd.cf.json)",
+    cmd: "python3 $(location vk_icd_py_binary) --api-version 1.4 --xml $(location :vk_api_xml) " +
+        "--icd-lib-path ../../../../lib64 --icd-filename vulkan.lvp.so --out $(location vk_lavapipe_icd.cf.json)",
 }
 
 prebuilt_usr_share_host {
@@ -522,11 +510,11 @@ cvd_debian_marker = [
     "debian_substitution_marker",
 ]
 
-cvd_host_package_customization {
+cvd_host_package {
     name: "cvd-host_package",
     deps: cvd_host_tools +
         cvd_host_tests +
-        ["jcardsim"],
+        ["strongbox_simulator"],
     multilib: {
         common: {
             deps: cvd_default_input_device_specs +

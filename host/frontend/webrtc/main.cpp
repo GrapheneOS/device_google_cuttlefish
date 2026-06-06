@@ -157,7 +157,7 @@ Result<void> ControlLoop(SharedFD control_socket,
 
       display_handler.RemoveDisplayClient();
 
-      if (!command_result.ok()) {
+      if (!command_result.has_value()) {
         LOG(ERROR) << "Failed to screenshot display "
                    << screenshot_request.display_number() << " to "
                    << screenshot_request.screenshot_path() << ":"
@@ -169,7 +169,7 @@ Result<void> ControlLoop(SharedFD control_socket,
 
     webrtc::WebrtcCommandResponse response;
     auto* response_status = response.mutable_status();
-    if (command_result.ok()) {
+    if (command_result.has_value()) {
       response_status->set_code(google::rpc::Code::OK);
     } else {
       response_status->set_code(google::rpc::Code::INTERNAL);
@@ -178,6 +178,121 @@ Result<void> ControlLoop(SharedFD control_socket,
 
     CF_EXPECT(channel.SendResponse(response));
   }
+}
+
+AudioChannelsLayout ConvertChannelLayout(
+    ::cuttlefish::config::Audio_ChannelLayout layout) {
+  using ChannelLayout = ::cuttlefish::config::Audio_ChannelLayout;
+
+  switch (layout) {
+    case ChannelLayout::Audio_ChannelLayout_MONO:
+      return AudioChannelsLayout::Mono;
+    case ChannelLayout::Audio_ChannelLayout_STEREO:
+      return AudioChannelsLayout::Stereo;
+    case ChannelLayout::Audio_ChannelLayout_SURROUND51:
+      return AudioChannelsLayout::Surround51;
+  }
+
+  LOG(ERROR) << "Unsupported channel layout: " << layout;
+  return AudioChannelsLayout::Stereo;
+}
+
+uint32_t ConvertSampleRate(::cuttlefish::config::Audio_SampleRate rate) {
+  using SampleRate = ::cuttlefish::config::Audio_SampleRate;
+  switch (rate) {
+    case SampleRate::Audio_SampleRate_RATE_32000:
+      return 32000;
+    case SampleRate::Audio_SampleRate_RATE_44100:
+      return 44100;
+    case SampleRate::Audio_SampleRate_RATE_48000:
+      return 48000;
+    case SampleRate::Audio_SampleRate_RATE_64000:
+      return 64000;
+  }
+
+  LOG(ERROR) << "Unsupported sample rate: " << rate;
+  return 48000;
+}
+
+cuttlefish::AudioStreamSettings ParseAudioStreamSettings(
+    const ::cuttlefish::config::Audio_PCMDevice_Stream& stream,
+    AudioStreamSettings::Direction direction) {
+  const auto id = stream.id();
+  CHECK_LE(id, std::numeric_limits<uint8_t>::max());
+  cuttlefish::AudioStreamSettings settings = {
+      .id = static_cast<uint8_t>(id),
+      .channels_layout = ConvertChannelLayout(stream.channel_layout()),
+      .direction = direction};
+  if (stream.has_controls()) {
+    const auto& controls = stream.controls();
+    settings.has_mute_control = controls.mute_control_enabled();
+    if (controls.has_volume_control()) {
+      const auto& volume = controls.volume_control();
+      settings.master_volume_control = {{
+          .min = volume.min(),
+          .max = volume.max(),
+          .step = volume.step(),
+      }};
+    }
+  }
+  return settings;
+}
+
+std::shared_ptr<AudioHandler> SetupAudio(
+    const cuttlefish::CuttlefishConfig::InstanceSpecific& instance,
+    cuttlefish::webrtc_streaming::Streamer& streamer) {
+  if (!instance.enable_audio()) {
+    return nullptr;
+  }
+
+  AudioMixerSettings mixer_settings;
+  std::vector<cuttlefish::AudioStreamSettings> streams;
+  const auto audio_settings = instance.audio_settings();
+  if (!audio_settings.has_value()) {
+    const auto output_streams_count = instance.audio_output_streams_count();
+    streams.push_back({.id = 0,
+                       .channels_layout = AudioChannelsLayout::Stereo,
+                       .direction = AudioStreamSettings::Direction::Capture});
+    for (auto i = 0; i < output_streams_count; ++i) {
+      streams.push_back(
+          {.id = static_cast<uint8_t>(i),
+           .channels_layout = AudioChannelsLayout::Stereo,
+           .direction = AudioStreamSettings::Direction::Playback});
+    }
+  } else {
+    CHECK(!audio_settings->pcm_devices().empty());
+    if (audio_settings->pcm_devices().size() > 1) {
+      LOG(WARNING) << "Only one PCM device is currently supported.";
+    }
+    const auto& pcm = audio_settings->pcm_devices()[0];
+    for (const auto& stream : pcm.playback_streams()) {
+      streams.push_back(ParseAudioStreamSettings(
+          stream, AudioStreamSettings::Direction::Playback));
+    }
+    for (const auto& stream : pcm.capture_streams()) {
+      streams.push_back(ParseAudioStreamSettings(
+          stream, AudioStreamSettings::Direction::Capture));
+    }
+    if (pcm.has_mixer()) {
+      const auto& mixer = pcm.mixer();
+      if (mixer.has_channel_layout()) {
+        mixer_settings.channels_layout =
+            ConvertChannelLayout(mixer.channel_layout());
+      }
+      if (mixer.has_sample_rate()) {
+        mixer_settings.sample_rate = ConvertSampleRate(mixer.sample_rate());
+      }
+    }
+  }
+
+  std::shared_ptr<webrtc_streaming::AudioSink> audio_sink =
+      streamer.AddAudioStream("audio-0");
+  auto audio_server = CreateAudioServer();
+  auto audio_source = streamer.GetAudioSource();
+
+  return std::make_shared<AudioHandler>(std::move(audio_server),
+                                        std::move(audio_sink), audio_source,
+                                        streams, mixer_settings);
 }
 
 int CuttlefishMain() {
@@ -324,7 +439,7 @@ int CuttlefishMain() {
   if (cvd_config->OverlaysEnabled()) {
     Result<std::unique_ptr<CompositionManager>> composition_manager_result =
         CompositionManager::Create();
-    if (composition_manager_result.ok() && *composition_manager_result) {
+    if (composition_manager_result.has_value() && *composition_manager_result) {
       composition_manager = std::optional<std::unique_ptr<CompositionManager>>(
           std::move(*composition_manager_result));
     }
@@ -356,35 +471,23 @@ int CuttlefishMain() {
                             std::to_string(instance.memory_mb()) + " mb");
 
   std::string user_friendly_gpu_mode;
-  if (instance.gpu_mode() == kGpuModeGuestSwiftshader) {
+  if (instance.gpu_mode() == GpuMode::GuestSwiftshader) {
     user_friendly_gpu_mode = "SwiftShader (Guest CPU Rendering)";
-  } else if (instance.gpu_mode() == kGpuModeDrmVirgl) {
+  } else if (instance.gpu_mode() == GpuMode::DrmVirgl) {
     user_friendly_gpu_mode =
         "VirglRenderer (Accelerated Rendering using Host OpenGL)";
-  } else if (instance.gpu_mode() == kGpuModeGfxstream) {
+  } else if (instance.gpu_mode() == GpuMode::Gfxstream) {
     user_friendly_gpu_mode =
         "Gfxstream (Accelerated Rendering using Host OpenGL and Vulkan)";
-  } else if (instance.gpu_mode() == kGpuModeGfxstreamGuestAngle) {
+  } else if (instance.gpu_mode() == GpuMode::GfxstreamGuestAngle) {
     user_friendly_gpu_mode =
         "Gfxstream (Accelerated Rendering using Host Vulkan)";
   } else {
-    user_friendly_gpu_mode = instance.gpu_mode();
+    user_friendly_gpu_mode = GpuModeString(instance.gpu_mode());
   }
   streamer->SetHardwareSpec("GPU Mode", user_friendly_gpu_mode);
 
-  std::shared_ptr<AudioHandler> audio_handler;
-  if (instance.enable_audio()) {
-    int output_streams_count = instance.audio_output_streams_count();
-    std::vector<std::shared_ptr<webrtc_streaming::AudioSink>> audio_streams(
-        output_streams_count);
-    for (int i = 0; i < audio_streams.size(); i++) {
-      audio_streams[i] = streamer->AddAudioStream("audio-" + std::to_string(i));
-    }
-    auto audio_server = CreateAudioServer();
-    auto audio_source = streamer->GetAudioSource();
-    audio_handler = std::make_shared<AudioHandler>(
-        std::move(audio_server), std::move(audio_streams), audio_source);
-  }
+  auto audio_handler = SetupAudio(instance, *streamer);
 
   // Parse the -action_servers flag, storing a map of action server name -> fd
   std::map<std::string, int> action_server_fds;
@@ -462,7 +565,7 @@ int CuttlefishMain() {
   std::thread control_thread([&]() {
     auto result = ControlLoop(control_socket, *display_handler,
                               recording_manager, screenshot_handler);
-    if (!result.ok()) {
+    if (!result.has_value()) {
       LOG(ERROR) << "Webrtc control loop error: " << result.error().Message();
     }
     LOG(DEBUG) << "Webrtc control thread exiting.";

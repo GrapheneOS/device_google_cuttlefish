@@ -7,3 +7,9 @@ bluetooth.profile.csip.set_coordinator.enabled=true
 bluetooth.profile.hap.client.enabled=true
 bluetooth.profile.mcp.server.enabled=true
 bluetooth.profile.vcp.controller.enabled=true
+
+# Enable software offload
+persist.vendor.audio.sw_offload=true
+
+# Enable software offload for A2DP
+persist.vendor.audio.a2dp_codec_extensibility=true

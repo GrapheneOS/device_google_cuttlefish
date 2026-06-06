@@ -23,6 +23,7 @@
 
 #include <android-base/parseint.h>
 
+#include "common/libs/utils/contains.h"
 #include "common/libs/utils/environment.h"
 #include "common/libs/utils/files.h"
 #include "common/libs/utils/json.h"
@@ -38,6 +39,46 @@ using vm_manager::CrosvmManager;
 using vm_manager::QemuManager;
 
 namespace {
+
+static constexpr std::string_view kLegacyBoardBootconfigKeysShared[] = {
+    "androidboot.hardware",
+    "androidboot.vendor.apex.com.google.emulated.camera.provider.hal",
+    "kernel.vmw_vsock_virtio_transport_common.virtio_transport_max_vsock_pkt_"
+    "buf_size",
+};
+
+static constexpr std::string_view kLegacyBoardBootconfigKeysAuto[] = {
+    "androidboot.cuttlefish_service_bluetooth_checker",
+    "androidboot.hibernation_resume_device",
+
+    // Used by `sdv_ivi_cf` targets.
+    "androidboot.sdv.rpc.interface",
+    "androidboot.sdv.telemetry.enabled",
+};
+
+static constexpr std::string_view kLegacyBoardBootconfigKeysMinidroid[] = {
+    "androidboot.adb.enabled",
+    "androidboot.init_rc",
+    "androidboot.microdroid.debuggable",
+};
+
+static constexpr std::string_view kLegacyBoardBootconfigKeysSdvCore[] = {
+    "androidboot.adb.enabled",
+    "androidboot.init_rc",
+    "androidboot.microdroid.debuggable",
+    "androidboot.sdv.health_monitor.agent_startup_timeout_sec",
+    "androidboot.sdv.max_bundles_management_threads",
+    "androidboot.sdv.oem_metadata_device",
+    "androidboot.sdv.oem_slot_a_device",
+    "androidboot.sdv.oem_slot_b_device",
+    "androidboot.sdv.rpc.interface",
+    "androidboot.sdv.telemetry.enabled",
+    "androidboot.sdv.telemetry.enabled:",
+};
+
+static constexpr std::string_view kLegacyBoardBootconfigKeysDesktop[] = {
+    "androidboot.vendor.apex.com.android.hardware.radio.desktop",
+};
 
 template <typename T>
 void AppendMapWithReplacement(T* destination, const T& source) {
@@ -69,11 +110,54 @@ Result<std::unordered_map<std::string, std::string>> ConsoleBootconfig(
   return bootconfig_args;
 }
 
+// Bootconfing args should be added to the launcher and no longer via the build
+// system variable `BOARD_BOOTCONFIG`. Allow legacy keys for backward
+// compatibility.
+Result<void> ValidateBoardBootconfigKeys(
+    const cuttlefish::DeviceType type,
+    const std::map<std::string, std::string> args) {
+  std::vector<std::string> allowed_args(
+      std::begin(kLegacyBoardBootconfigKeysShared),
+      std::end(kLegacyBoardBootconfigKeysShared));
+  if (type == cuttlefish::DeviceType::Auto) {
+    allowed_args.insert(allowed_args.end(),
+                        std::begin(kLegacyBoardBootconfigKeysAuto),
+                        std::end(kLegacyBoardBootconfigKeysAuto));
+  } else if (type == cuttlefish::DeviceType::Minidroid) {
+    allowed_args.insert(allowed_args.end(),
+                        std::begin(kLegacyBoardBootconfigKeysMinidroid),
+                        std::end(kLegacyBoardBootconfigKeysMinidroid));
+  } else if (type == cuttlefish::DeviceType::Unknown) {
+    // Desktop targets don't define device type yet
+    allowed_args.insert(allowed_args.end(),
+                        std::begin(kLegacyBoardBootconfigKeysDesktop),
+                        std::end(kLegacyBoardBootconfigKeysDesktop));
+    // Sdv core targets don't define device type yet.
+    allowed_args.insert(allowed_args.end(),
+                        std::begin(kLegacyBoardBootconfigKeysSdvCore),
+                        std::end(kLegacyBoardBootconfigKeysSdvCore));
+  }
+
+  for (auto iter = args.begin(); iter != args.end(); iter++) {
+    CF_EXPECTF(Contains(allowed_args, iter->first),
+               "Error: detected new `BOARD_BOOTCONFIG` key: \"{}\" for device "
+               "type: \"{}\"!!! Please "
+               "add new bootconfig args to the `cvd` launcher.",
+               iter->first, static_cast<int>(type));
+  }
+
+  return {};
+}
+
 }  // namespace
 
 Result<std::unordered_map<std::string, std::string>> BootconfigArgsFromConfig(
     const CuttlefishConfig& config,
-    const CuttlefishConfig::InstanceSpecific& instance) {
+    const CuttlefishConfig::InstanceSpecific& instance,
+    const std::map<std::string, std::string> builtin_bootconfig_args) {
+  CF_EXPECT(ValidateBoardBootconfigKeys(instance.device_type(),
+                                        builtin_bootconfig_args));
+
   std::unordered_map<std::string, std::string> bootconfig_args;
 
   AppendMapWithReplacement(&bootconfig_args,
@@ -230,9 +314,9 @@ Result<std::unordered_map<std::string, std::string>> BootconfigArgsFromConfig(
               ? "com.android.hardware.graphics.composer.drm_hwcomposer"
               : "com.android.hardware.graphics.composer.ranchu";
 
-  if (config.vhal_proxy_server_port()) {
+  if (instance.vhal_proxy_server_port()) {
     bootconfig_args["androidboot.vhal_proxy_server_port"] =
-        std::to_string(config.vhal_proxy_server_port());
+        std::to_string(instance.vhal_proxy_server_port());
     int32_t instance_id;
     CF_EXPECT(android::base::ParseInt(instance.id(), &instance_id),
               "instance id: " << instance.id() << " is not a valid int");
@@ -245,6 +329,22 @@ Result<std::unordered_map<std::string, std::string>> BootconfigArgsFromConfig(
     bootconfig_args["androidboot.wifi_impl"] = "mac80211_hwsim_virtio";
   } else {
     bootconfig_args["androidboot.wifi_impl"] = "virt_wifi";
+  }
+
+  if (!builtin_bootconfig_args.count(
+          "androidboot.vendor.apex.com.google.emulated.camera.provider.hal")) {
+    bootconfig_args
+        ["androidboot.vendor.apex.com.google.emulated.camera.provider.hal"] =
+            "com.google.emulated.camera.provider.hal";
+  }
+
+  if (instance.device_type() == cuttlefish::DeviceType::Auto) {
+    if (!builtin_bootconfig_args.count(
+            "androidboot.cuttlefish_service_bluetooth_checker")) {
+      // # TODO (b/405655265) Remove once the BT issue is fixed
+      bootconfig_args["androidboot.cuttlefish_service_bluetooth_checker"] =
+          "false";
+    }
   }
 
   if (!instance.vcpu_config_path().empty()) {

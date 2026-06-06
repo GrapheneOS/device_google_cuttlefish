@@ -268,12 +268,16 @@ class ConnectionObserverImpl : public webrtc_streaming::ConnectionObserver {
       std::function<bool(const Json::Value &)> lights_message_sender) override {
     LOG(DEBUG) << "Lights channel open";
 
-    lights_subscription_id_ =
-        lights_observer_->Subscribe(lights_message_sender);
+    if (lights_observer_) {
+      lights_subscription_id_ =
+          lights_observer_->Subscribe(lights_message_sender);
+    }
   }
 
   void OnLightsChannelClosed() override {
-    lights_observer_->Unsubscribe(lights_subscription_id_);
+    if (lights_observer_) {
+      lights_observer_->Unsubscribe(lights_subscription_id_);
+    }
   }
 
   void OnLocationChannelOpen(std::function<bool(const uint8_t *, size_t)>
@@ -352,7 +356,7 @@ class ConnectionObserverImpl : public webrtc_streaming::ConnectionObserver {
 
   void OnDisplayAddMsg(const Json::Value &msg) override {
     auto result = HandleDisplayAddMessage(msg);
-    if (!result.ok()) {
+    if (!result.has_value()) {
       LOG(ERROR) << result.error().FormatForEnv();
     }
   }
@@ -381,7 +385,7 @@ class ConnectionObserverImpl : public webrtc_streaming::ConnectionObserver {
 
   void OnDisplayRemoveMsg(const Json::Value &msg) override {
     auto result = HandleDisplayRemoveMessage(msg);
-    if (!result.ok()) {
+    if (!result.has_value()) {
       LOG(ERROR) << result.error().FormatForEnv();
     }
   }

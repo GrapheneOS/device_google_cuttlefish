@@ -20,7 +20,6 @@ SYSTEM_EXT_MANIFEST_FILES += device/google/cuttlefish/shared/config/system_ext_m
 $(call inherit-product, $(SRC_TARGET_DIR)/product/handheld_vendor.mk)
 
 PRODUCT_COPY_FILES += \
-    frameworks/native/data/etc/android.software.backup.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.backup.xml \
     frameworks/native/data/etc/android.software.connectionservice.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.connectionservice.xml \
     frameworks/native/data/etc/android.software.device_admin.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.device_admin.xml \
     frameworks/native/data/etc/wearable_core_hardware.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/wearable_core_hardware.xml \
@@ -32,7 +31,6 @@ $(call inherit-product, device/google/cuttlefish/shared/secure_element/device_ve
 $(call inherit-product, device/google/cuttlefish/shared/swiftshader/device_vendor.mk)
 $(call inherit-product, device/google/cuttlefish/shared/telephony/device_vendor.mk)
 $(call inherit-product, device/google/cuttlefish/shared/sensors/device_vendor.mk)
-$(call inherit-product, device/google/cuttlefish/shared/virgl/device_vendor.mk)
 
 # WearOS uses the lazy Widevine and Clearkey HALs
 TARGET_BUILD_WIDEVINE := lazy
@@ -40,6 +38,8 @@ TARGET_BUILD_WIDEVINE_USE_PREBUILT := true
 TARGET_USE_LAZY_CLEARKEY := true
 
 $(call inherit-product, device/google/cuttlefish/shared/device.mk)
+
+PRODUCT_PACKAGES += wear_excluded_hardware.prebuilt.xml
 
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.audio.output.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.audio.output.xml \
@@ -51,6 +51,7 @@ PRODUCT_PACKAGES += \
     cuttlefish_phone_overlay_frameworks_base_core \
     cuttlefish_wear_overlay_frameworks_base_core \
     cuttlefish_wear_overlay_settings_provider \
+    cuttlefish_wear_overlay_wear_services
 
 PRODUCT_PRODUCT_PROPERTIES += \
     config.disable_cameraservice=true

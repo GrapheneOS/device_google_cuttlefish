@@ -59,11 +59,11 @@ cc_binary_host {
         "libgrpc++_unsecure",
         "libjsoncpp",
         "libprotobuf-cpp-full",
-        "libprotobuf-cpp-full",
     ],
     static_libs: [
         "libcuttlefish_command_util",
         "libcuttlefish_host_config",
+        "libcuttlefish_guest_config_proto",
         "libgflags",
         "libgrpc++_reflection",
         "libscreen_recording_server",

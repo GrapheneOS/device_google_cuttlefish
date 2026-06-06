@@ -33,12 +33,9 @@ PRODUCT_VENDOR_PROPERTIES += \
     ro.vendor.boot_security_patch=$(BOOT_SECURITY_PATCH)
 
 PRODUCT_SOONG_NAMESPACES += device/generic/goldfish # for audio, wifi and sensors
+PRODUCT_SOONG_NAMESPACES += device/google/cuttlefish/guest/services/wifi/regdb
 
 PRODUCT_USE_DYNAMIC_PARTITIONS := true
-DISABLE_RILD_OEM_HOOK := true
-# For customize cflags for libril share library building by soong.
-$(call soong_config_set,ril,disable_rild_oem_hook,true)
-
 PRODUCT_SET_DEBUGFS_RESTRICTIONS := true
 
 PRODUCT_FS_COMPRESSION := 1
@@ -53,6 +50,9 @@ ifneq ($(RELEASE_ADBD_OPEN_VSOCK_PORT),)
 PRODUCT_SYSTEM_PROPERTIES += service.adb.listen_addrs=vsock:8382,vsock:5555
 endif
 
+# Increase the HCI timeout to 5 seconds to prevent from timeout.
+PRODUCT_SYSTEM_EXT_PROPERTIES += bluetooth.hci.timeout_milliseconds=5000
+
 # Enable Virtual A/B
 $(call inherit-product, $(SRC_TARGET_DIR)/product/virtual_ab_ota/vabc_features.mk)
 PRODUCT_VIRTUAL_AB_COMPRESSION_METHOD := lz4
@@ -61,6 +61,8 @@ PRODUCT_VIRTUAL_AB_COMPRESSION_FACTOR := 65536
 
 PRODUCT_VENDOR_PROPERTIES += ro.virtual_ab.compression.threads=true
 PRODUCT_VENDOR_PROPERTIES += ro.virtual_ab.batch_writes=true
+# Opt in for ublk based OTA for testing
+PRODUCT_VENDOR_PROPERTIES += ro.virtual_ab.ublk.enabled=true
 
 # Enable Scoped Storage related
 $(call inherit-product, $(SRC_TARGET_DIR)/product/emulated_storage.mk)
@@ -69,10 +71,13 @@ $(call inherit-product, $(SRC_TARGET_DIR)/product/emulated_storage.mk)
 # partition, instead of the vendor partition, and do not need vendor
 # sepolicy
 PRODUCT_PRODUCT_PROPERTIES += \
-    remote_provisioning.hostname=preprod-remoteprovisioning.googleapis.com \
     persist.adb.tcp.port=5555 \
     ro.com.google.locationfeatures=1 \
-    persist.sys.fuse.passthrough.enable=true \
+    persist.sys.fuse.passthrough.enable=true
+
+# RKPD
+PRODUCT_VENDOR_PROPERTIES += \
+    remote_provisioning.hostname=preprod-remoteprovisioning.googleapis.com \
     remote_provisioning.tee.rkp_only=1
 
 # Until we support adb keys on user builds, and fix logcat over serial,
@@ -93,7 +98,7 @@ PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += \
 endif
 
 # Use AIDL for media.c2 HAL
-PRODUCT_VENDOR_PROPERTIES += media.c2.hal.selection=aidl
+PRODUCT_VENDOR_PROPERTIES += media.c2.hal.selection?=aidl
 
 # Explanation of specific properties:
 #   ro.hardware.keystore_desede=true needed for CtsKeystoreTestCases
@@ -137,7 +142,8 @@ AB_OTA_POSTINSTALL_CONFIG += \
 
 # Userdata Checkpointing OTA GC
 PRODUCT_PACKAGES += \
-    checkpoint_gc
+    checkpoint_gc \
+    vkms_controller \
 
 # DRM service opt-in
 PRODUCT_VENDOR_PROPERTIES += drm.service.enabled=true
@@ -154,7 +160,6 @@ PRODUCT_PACKAGES += \
     tombstone_transmit \
     tombstone_producer \
     suspend_blocker \
-    metrics_helper \
     snapshot_hook_post_resume \
     snapshot_hook_pre_suspend
 
@@ -169,7 +174,6 @@ PRODUCT_PACKAGES += \
     ip \
     sleep \
     tcpdump \
-    wificond \
 
 #
 # Package for AOSP QNS
@@ -195,6 +199,7 @@ PRODUCT_PACKAGES += \
     cuttlefish_overlay_connectivity \
     cuttlefish_overlay_frameworks_base_core \
     cuttlefish_overlay_nfc \
+    cuttlefish_overlay_nfc_gsi \
     cuttlefish_overlay_settings_provider \
 
 #
@@ -213,7 +218,7 @@ ifeq ($(RELEASE_AIDL_USE_UNFROZEN),true)
 PRODUCT_SHIPPING_API_LEVEL := 37
 LOCAL_DEVICE_FCM_MANIFEST_FILE ?= device/google/cuttlefish/shared/config/manifest.xml
 else
-PRODUCT_SHIPPING_API_LEVEL := 36
+PRODUCT_SHIPPING_API_LEVEL := 37
 LOCAL_DEVICE_FCM_MANIFEST_FILE ?= device/google/cuttlefish/shared/config/previous_manifest.xml
 endif
 DEVICE_MANIFEST_FILE += $(LOCAL_DEVICE_FCM_MANIFEST_FILE)
@@ -228,7 +233,8 @@ $(call soong_config_set_bool,cuttlefish_config,use_general_files,true)
 PRODUCT_PACKAGES += \
     device_google_cuttlefish_shared_config_init_vendor_rc \
     device_google_cuttlefish_shared_config_init_product_rc \
-    device_google_cuttlefish_shared_config_media_files \
+    device_google_cuttlefish_shared_config_media_codecs \
+    device_google_cuttlefish_shared_config_media_profiles \
     device_google_cuttlefish_shared_config_media_profiles_vendor \
     device_google_cuttlefish_shared_config_seriallogging_rc \
     device_google_cuttlefish_shared_config_ueventd_rc \
@@ -239,7 +245,6 @@ PRODUCT_COPY_FILES += \
     frameworks/av/media/libstagefright/data/media_codecs_google_audio.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_google_audio.xml \
     frameworks/av/media/libstagefright/data/media_codecs_google_telephony.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_google_telephony.xml \
     frameworks/native/data/etc/android.hardware.ethernet.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.ethernet.xml \
-    frameworks/native/data/etc/android.hardware.usb.accessory.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.usb.accessory.xml \
     frameworks/native/data/etc/android.hardware.usb.host.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.usb.host.xml \
     frameworks/native/data/etc/android.hardware.wifi.direct.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.wifi.direct.xml \
     frameworks/native/data/etc/android.hardware.wifi.passpoint.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.wifi.passpoint.xml \
@@ -337,7 +342,21 @@ endif
 LOCAL_ENABLE_WIDEVINE ?= true
 ifeq ($(LOCAL_ENABLE_WIDEVINE),true)
 -include vendor/widevine/libwvdrmengine/apex/device/device.mk
--include vendor/widevine/libwvdrmengine/apex/device/device-rikers.mk
+-include vendor/google/widevine/cdm/android/level3/generic/widevine_release_level3.mk
+
+ifeq ($(RELEASE_WIDEVINE_CUTTLEFISH_L1),true)
+    ifndef TARGET_BUILD_WIDEVINE_BUILD_CONFIG
+        ifneq ($(PRODUCT_IS_ATV),true)
+            PRODUCT_SOONG_NAMESPACES += vendor/google/widevine/cdm
+            PRODUCT_PACKAGES += liboemcrypto_no_ipc_test_only
+        endif
+    endif
+endif
+
+ifeq ($(RELEASE_WIDEVINE_OEMCRYPTO_AIDL),true)
+    -include vendor/google_shared/widevine/oemcrypto/oemcrypto/aidl/device.mk
+endif
+
 endif
 
 #
@@ -386,10 +405,6 @@ ifeq ($(LOCAL_HEALTH_PRODUCT_PACKAGE),)
 endif
 PRODUCT_PACKAGES += $(LOCAL_HEALTH_PRODUCT_PACKAGE)
 
-# Health Storage
-PRODUCT_PACKAGES += \
-    com.google.cf.health.storage
-
 PRODUCT_PACKAGES += \
     com.android.hardware.input.processor
 
@@ -410,10 +425,8 @@ endif
 #
 # Trusty VM for Keymint and Gatekeeper HAL
 #
-ifeq ($(RELEASE_AVF_ENABLE_EARLY_VM),true)
-  TRUSTY_KEYMINT_IMPL ?= rust
-  TRUSTY_SYSTEM_VM ?= enabled_with_placeholder_trusted_hal
-endif
+TRUSTY_KEYMINT_IMPL ?= rust
+
 ifeq ($(TRUSTY_SYSTEM_VM), enabled_with_placeholder_trusted_hal)
     $(call soong_config_set_bool, trusty_system_vm, enabled, true)
     $(call soong_config_set_bool, trusty_system_vm, placeholder_trusted_hal, true)
@@ -469,10 +482,16 @@ LOCAL_THERMAL_HAL_PRODUCT_PACKAGE ?= com.android.hardware.thermal
 PRODUCT_PACKAGES += $(LOCAL_THERMAL_HAL_PRODUCT_PACKAGE)
 
 #
-# NeuralNetworks HAL
+# NPU HAL
 #
-PRODUCT_PACKAGES += \
-    com.android.hardware.neuralnetworks
+ifeq ($(RELEASE_AIDL_USE_UNFROZEN),true)
+    PRODUCT_PACKAGES += \
+        com.android.hardware.npu.cf
+
+    # Indicates that Cuttlefish has NPU support
+    PRODUCT_COPY_FILES += \
+        frameworks/native/data/etc/android.hardware.npu.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.npu.xml
+endif
 
 # USB
 PRODUCT_PACKAGES += \
@@ -519,6 +538,10 @@ PRODUCT_PACKAGES += com.android.hardware.wifi
 # Add com.google.cf.wifi and com.google.cf.wpa_supplicant for hostapd and wpa_supplicant
 PRODUCT_PACKAGES += com.google.cf.wifi
 PRODUCT_PACKAGES += com.google.cf.wpa_supplicant
+# TODO(b/294888357) remove the ramdisk version once mac80211 is removed from first stage init.
+PRODUCT_PACKAGES += wifi-regulatory-fw \
+    wifi-regulatory-fw.vendor_ramdisk
+
 $(call add_soong_config_namespace, wpa_supplicant)
 $(call add_soong_config_var_value, wpa_supplicant, platform_version, $(PLATFORM_VERSION))
 $(call add_soong_config_var_value, wpa_supplicant, nl80211_driver, CONFIG_DRIVER_NL80211_QCA)
@@ -555,7 +578,7 @@ PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
     ro.surface_flinger.game_default_frame_rate_override=60
 
 # Disable GPU-intensive background blur for widget picker
-PRODUCT_SYSTEM_PROPERTIES += \
+PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.launcher.depth.widget=0
 
 # Start fingerprint virtual HAL process
@@ -600,11 +623,14 @@ PRODUCT_PACKAGES += set_adb
 # virtio-media utils
 #
 PRODUCT_PACKAGES += \
-    v4l2-ctl
+    v4l2-ctl \
+    v4l2-compliance
 
 PRODUCT_CHECK_VENDOR_SEAPP_VIOLATIONS := true
 
 PRODUCT_CHECK_DEV_TYPE_VIOLATIONS := true
+
+PRODUCT_COMPRESSED_APEX := false
 
 TARGET_BOARD_FASTBOOT_INFO_FILE = device/google/cuttlefish/shared/fastboot-info.txt
 
@@ -619,3 +645,9 @@ ifeq ($(LOCAL_ENABLE_INIT_DEV_CONFIG),true)
     PRODUCT_VENDOR_PROPERTIES += \
         ro.vendor.init_dev_config.path=/vendor/bin/init_dev_config
 endif
+
+PRODUCT_PACKAGES += \
+    device_google_cuttlefish_shared_config_dma_heap_config
+
+PRODUCT_PACKAGES += \
+    excluded_hardware.prebuilt.xml

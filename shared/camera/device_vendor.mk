@@ -19,12 +19,11 @@ ifeq ($(TARGET_USE_CAMERA_ADVANCED_EXTENSION_SAMPLE),true)
 PRODUCT_PACKAGES += \
     androidx.camera.extensions.impl.advanced advancedSample_camera_extensions.xml \
     libencoderjpeg_jni
-
-PRODUCT_PACKAGES += EyesFreeVidService
-
 else
 PRODUCT_PACKAGES += androidx.camera.extensions.impl sample_camera_extensions.xml
 endif
+
+PRODUCT_PACKAGES += EyesFreeVidService
 
 PRODUCT_SOONG_NAMESPACES += hardware/google/camera/devices/EmulatedCamera
 
@@ -50,6 +49,8 @@ PRODUCT_PACKAGES += \
 DEVICE_MANIFEST_FILE += \
     device/google/cuttlefish/guest/hals/camera/manifest.xml
 else
-PRODUCT_PACKAGES += com.google.emulated.camera.provider.hal
-PRODUCT_PACKAGES += com.google.emulated.camera.provider.hal.fastscenecycle
+PRODUCT_PACKAGES += \
+    com.google.emulated.camera.provider.hal \
+    com.google.emulated.camera.provider.hal.fastscenecycle \
+    com.google.emulated.camera.provider.hal.v4l2
 endif

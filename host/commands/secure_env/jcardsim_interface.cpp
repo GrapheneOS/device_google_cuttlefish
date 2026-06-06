@@ -23,7 +23,7 @@
 
 #include "common/libs/utils/environment.h"
 #include "common/libs/utils/files.h"
-#include "host/commands/secure_env/tpm_ffi.h"
+#include "host/commands/secure_env/secure_env_ffi.h"
 #include "host/libs/config/config_utils.h"
 
 namespace cuttlefish {
@@ -34,9 +34,9 @@ constexpr uint8_t kKeyMintAppletAid[] = {0xa0, 0x00, 0x00, 0x00, 0x62, 0x03,
 constexpr uint8_t kManageChannel[] = {0x00, 0x70, 0x00, 0x00, 0x01};
 constexpr uint8_t KM3_P1 = 0x60;
 constexpr int32_t kSuccess = 0x9000;
-constexpr std::string kLibJvm = "lib/server/libjvm.so";
-constexpr std::string kDefaultJavaPath = "/usr/lib/jvm/jdk-64";
-constexpr std::string kJcardsimJar = "framework/jcardsim.jar";
+constexpr char kLibJvm[] = "lib/server/libjvm.so";
+constexpr char kDefaultJavaPath[] = "/usr/lib/jvm/jdk-64";
+constexpr char kStrongboxSim[] = "framework/strongbox_simulator.jar";
 
 namespace {
 
@@ -44,7 +44,7 @@ std::string JVMLibrary() {
   return StringFromEnv("JAVA_HOME", kDefaultJavaPath) + "/" + kLibJvm;
 }
 
-std::string JcardSimLib() { return DefaultHostArtifactsPath(kJcardsimJar); }
+std::string JcardSimLib() { return DefaultHostArtifactsPath(kStrongboxSim); }
 
 Result<void> ResponseOK(const std::vector<uint8_t>& response) {
   CF_EXPECT(response.size() >= 2, "Response Size less than 2");
@@ -112,7 +112,7 @@ JCardSimInterface::JCardSimInterface(JavaVM* jvm)
 
 JCardSimInterface::~JCardSimInterface() {
   auto result = GetOrAttachJNIEnvironment(jvm_);
-  if (result.ok()) {
+  if (result.has_value()) {
     JNIEnv* env = result.value();
     if (jcardsim_proxy_class_) {
       env->DeleteGlobalRef(jcardsim_proxy_class_);
@@ -209,7 +209,7 @@ Result<void> JCardSimInterface::ProvisionPresharedSecret(JNIEnv* env) {
 
   do {
     auto response = SelectKeymintApplet(env, cla);
-    if (!response.ok() || !ResponseOK(*response).ok()) {
+    if (!response.has_value() || !ResponseOK(*response).has_value()) {
       LOG(ERROR) << "Failed to select the Applet";
       break;
     }
@@ -232,7 +232,7 @@ Result<void> JCardSimInterface::ProvisionPresharedSecret(JNIEnv* env) {
     shared_secret_apdu.push_back(0x00);
     response = InternalTransmit(env, shared_secret_apdu.data(),
                                 shared_secret_apdu.size());
-    if (!response.ok() || !ResponseOK(*response).ok()) {
+    if (!response.has_value() || !ResponseOK(*response).has_value()) {
       LOG(ERROR) << "Failed to provision preshared secret";
       break;
     }

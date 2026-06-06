@@ -85,6 +85,10 @@ ClientHandler::ClientHandler(
       data_channels_handler_(observer),
       camera_track_(new ClientVideoTrackImpl()) {}
 
+ClientHandler::~ClientHandler() {
+  controller_.Shutdown();
+}
+
 rtc::scoped_refptr<webrtc::RtpSenderInterface>
 ClientHandler::AddTrackToConnection(
     rtc::scoped_refptr<webrtc::MediaStreamTrackInterface> track,
@@ -219,7 +223,7 @@ void ClientHandler::Close() {
 
 void ClientHandler::OnConnectionStateChange(
     Result<webrtc::PeerConnectionInterface::PeerConnectionState> new_state) {
-  if (!new_state.ok()) {
+  if (!new_state.has_value()) {
     LOG(ERROR) << "Connection error: " << new_state.error().FormatForEnv();
     Close();
     return;

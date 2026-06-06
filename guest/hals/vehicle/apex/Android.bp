@@ -34,9 +34,9 @@ apex {
     key: "com.android.hardware.automotive.vehicle.test.key",
     file_contexts: "file_contexts",
     updatable: false,
-    soc_specific: true,
+    device_specific: true,
     binaries: [
-        "android.hardware.automotive.vehicle@V3-cf-service",
+        "android.hardware.automotive.vehicle@V4-cf-service",
     ],
     prebuilts: [
         "com.android.hardware.automotive.vehicle.cf.rc",

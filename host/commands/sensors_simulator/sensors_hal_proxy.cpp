@@ -32,7 +32,7 @@ static constexpr uint32_t kIntervalMs = 1000;
 static constexpr SensorsMask kContinuousModeSensors =
     (1 << kAccelerationId) | (1 << kGyroscopeId) | (1 << kMagneticId) |
     (1 << kPressureId) | (1 << kUncalibGyroscopeId) |
-    (1 << kUncalibAccelerationId);
+    (1 << kUncalibAccelerationId) | (1 << kLightId);
 
 Result<std::string> SensorIdToName(int id) {
   switch (id) {
@@ -62,6 +62,8 @@ Result<std::string> SensorIdToName(int id) {
       return "acceleration-uncalibrated";
     case kRotationVecId:
       return "rotation";
+    case kSensorHandleLowLatencyOffBodyDetect:
+      return "low-latency-off-body-detect";
     default:
       return CF_ERR("Unsupported sensor id: " << id);
   }
@@ -85,7 +87,7 @@ Result<void> ProcessHalRequest(transport::SharedFdChannel& channel,
       CF_EXPECT(channel.ReceiveMessage(), "Couldn't receive message.");
   std::string payload(reinterpret_cast<const char*>(request->payload),
                       request->payload_size);
-  if (payload.starts_with("list-sensors")) {
+  if (payload.rfind("list-sensors", 0) == 0) {
     auto msg = std::to_string(mask) + END_OF_MSG;
     CF_EXPECT(SendResponseHelper(channel, msg));
     hal_activated = true;
@@ -105,7 +107,7 @@ Result<void> UpdateSensorsHal(const std::string& sensors_data,
     if (mask & 1) {
       CF_EXPECT(static_cast<bool>(sensors_data_stream >> report));
       auto result = SensorIdToName(id);
-      if (result.ok()) {
+      if (result.has_value()) {
         reports.push_back(result.value() + INNER_DELIM + report + END_OF_MSG);
       }
     }
@@ -120,12 +122,16 @@ Result<void> UpdateSensorsHal(const std::string& sensors_data,
 
 }  // namespace
 
-SensorsHalProxy::SensorsHalProxy(SharedFD sensors_in_fd,
-                                 SharedFD sensors_out_fd,
+SensorsHalProxy::SensorsHalProxy(SharedFD control_from_guest_fd,
+                                 SharedFD control_to_guest_fd,
+                                 SharedFD data_from_guest_fd,
+                                 SharedFD data_to_guest_fd,
                                  SharedFD kernel_events_fd,
                                  SensorsSimulator& sensors_simulator,
                                  DeviceType device_type)
-    : channel_(std::move(sensors_in_fd), std::move(sensors_out_fd)),
+    : control_channel_(std::move(control_from_guest_fd),
+                       std::move(control_to_guest_fd)),
+      data_channel_(std::move(data_from_guest_fd), std::move(data_to_guest_fd)),
       kernel_events_fd_(std::move(kernel_events_fd)),
       sensors_simulator_(sensors_simulator) {
   SensorsMask host_enabled_sensors;
@@ -141,6 +147,13 @@ SensorsHalProxy::SensorsHalProxy(SharedFD sensors_in_fd,
                              (1 << kUncalibGyroscopeId) |
                              (1 << kUncalibAccelerationId);
       break;
+    case DeviceType::Wear:
+      host_enabled_sensors = (1 << kAccelerationId) | (1 << kGyroscopeId) |
+                             (1 << kMagneticId) | (1 << kTemperatureId) |
+                             (1 << kProximityId) | (1 << kLightId) |
+                             (1 << kPressureId) | (1 << kHumidityId) |
+                             (1 << kSensorHandleLowLatencyOffBodyDetect);
+      break;
     default:
       host_enabled_sensors = (1 << kAccelerationId) | (1 << kGyroscopeId) |
                              (1 << kMagneticId) | (1 << kTemperatureId) |
@@ -150,9 +163,9 @@ SensorsHalProxy::SensorsHalProxy(SharedFD sensors_in_fd,
 
   req_responder_thread_ = std::thread([this, host_enabled_sensors] {
     while (running_) {
-      auto result =
-          ProcessHalRequest(channel_, hal_activated_, host_enabled_sensors);
-      if (!result.ok()) {
+      auto result = ProcessHalRequest(control_channel_, hal_activated_,
+                                      host_enabled_sensors);
+      if (!result.has_value()) {
         running_ = false;
         LOG(ERROR) << result.error().FormatForEnv();
       }
@@ -166,8 +179,8 @@ SensorsHalProxy::SensorsHalProxy(SharedFD sensors_in_fd,
         auto sensors_data =
             sensors_simulator_.GetSensorsData(host_update_sensors);
         auto result =
-            UpdateSensorsHal(sensors_data, channel_, host_update_sensors);
-        if (!result.ok()) {
+            UpdateSensorsHal(sensors_data, data_channel_, host_update_sensors);
+        if (!result.has_value()) {
           running_ = false;
           LOG(ERROR) << result.error().FormatForEnv();
         }
@@ -178,7 +191,7 @@ SensorsHalProxy::SensorsHalProxy(SharedFD sensors_in_fd,
   reboot_monitor_thread_ = std::thread([this] {
     while (kernel_events_fd_->IsOpen()) {
       auto read_result = monitor::ReadEvent(kernel_events_fd_);
-      CHECK(read_result.ok()) << read_result.error().FormatForEnv();
+      CHECK(read_result.has_value()) << read_result.error().FormatForEnv();
       CHECK(read_result->has_value()) << "EOF in kernel log monitor";
       if ((*read_result)->event == monitor::Event::BootloaderLoaded) {
         hal_activated_ = false;

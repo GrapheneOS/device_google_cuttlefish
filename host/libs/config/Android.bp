@@ -31,6 +31,7 @@ cc_library {
         "esp.cpp",
         "feature.cpp",
         "fetcher_config.cpp",
+        "gpu_mode.cpp",
         "host_tools_version.cpp",
         "instance_nums.cpp",
         "kernel_args.cpp",
@@ -47,7 +48,14 @@ cc_library {
         "libfruit",
         "libgflags",
         "libjsoncpp",
+        "libprotobuf-cpp-full",
         "libz",
+    ],
+    static_libs: [
+        "libcuttlefish_guest_config_proto",
+    ],
+    export_static_lib_headers: [
+        "libcuttlefish_guest_config_proto",
     ],
     target: {
         darwin: {

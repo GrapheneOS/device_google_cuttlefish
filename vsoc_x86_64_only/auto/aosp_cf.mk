@@ -17,6 +17,16 @@
 #
 # All components inherited here go to system image
 #
+
+# Variable for elsewhere choosing the appropriate products based on HSUM status.
+# Ensure this is set before inheriting car_generic_system.mk (which includes handheld_system.mk)
+PRODUCT_USE_HSUM?=true
+
+# CF targets set the ro.hw_timeout_multiplier property in the init script using the value
+# specified on the command line in assemble_cvd
+# NOTE: This must be set before inheriting car_generic_system.mk
+USE_DEFAULT_HW_TIMEOUT_MULTIPLIER?=false
+
 $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit_only.mk)
 $(call inherit-product, packages/services/Car/car_product/build/car_generic_system.mk)
 
@@ -26,13 +36,10 @@ PRODUCT_ENFORCE_RRO_TARGETS := frameworks-res
 
 PRODUCT_ENFORCE_ARTIFACT_PATH_REQUIREMENTS := true
 
-# Telephony: Use Minradio RIL instead of Cuttlefish RIL
-TARGET_USES_CF_RILD := false
-PRODUCT_PACKAGES += com.android.hardware.radio.minradio.virtual
-PRODUCT_PACKAGES += ConnectivityOverlayMinradio
-
-# Disable thread network
-CF_VENDOR_NO_THREADNETWORK := true
+#
+# Allow audio tracks and Audio HAL streams to run in real time priority
+#
+PRODUCT_PRODUCT_PROPERTIES += ro.audio.track_realtime_priority=1
 
 #
 # All components inherited here go to system_ext image
@@ -49,16 +56,6 @@ $(call inherit-product, packages/services/Car/car_product/build/car_product.mk)
 #
 $(call inherit-product, device/google/cuttlefish/shared/auto/device_vendor.mk)
 
-
-LOCAL_USE_VENDOR_AUDIO_CONFIGURATION?= false
-ifeq ($(LOCAL_USE_VENDOR_AUDIO_CONFIGURATION),false)
-# Auto CF target is configured to use Configurable Audio Policy Engine if vendor audio configuration
-# flag is not set.
-# However, to prevent fallback on common cuttlefish audio configuration files, make use
-# of the vendor flag even for default cuttlefish auto config.
-LOCAL_USE_VENDOR_AUDIO_CONFIGURATION := true
-$(call inherit-product, device/google/cuttlefish/shared/auto/audio_policy_engine.mk)
-endif
 #
 # Special settings for the target
 #

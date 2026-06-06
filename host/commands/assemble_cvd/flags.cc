@@ -37,6 +37,7 @@
 #include <google/protobuf/text_format.h>
 #include <json/json.h>
 #include <json/writer.h>
+#include "google/protobuf/io/zero_copy_stream_impl.h"
 
 #include "common/libs/utils/architecture.h"
 #include "common/libs/utils/base64.h"
@@ -63,6 +64,7 @@
 #include "host/libs/config/cuttlefish_config.h"
 #include "host/libs/config/display.h"
 #include "host/libs/config/esp.h"
+#include "host/libs/config/gpu_mode.h"
 #include "host/libs/config/host_tools_version.h"
 #include "host/libs/config/instance_nums.h"
 #include "host/libs/config/secure_hals.h"
@@ -202,8 +204,9 @@ DEFINE_vec(
     pause_in_bootloader, CF_DEFAULTS_PAUSE_IN_BOOTLOADER?"true":"false",
     "Stop the bootflow in u-boot. You can continue the boot by connecting "
     "to the device console and typing in \"boot\".");
-DEFINE_bool(enable_host_bluetooth, CF_DEFAULTS_ENABLE_HOST_BLUETOOTH,
-            "Enable the rootcanal which is Bluetooth emulator in the host.");
+DEFINE_vec(enable_host_bluetooth,
+           fmt::format("{}", CF_DEFAULTS_ENABLE_HOST_BLUETOOTH),
+           "Enable the rootcanal which is Bluetooth emulator in the host.");
 DEFINE_int32(
     rootcanal_instance_num, CF_DEFAULTS_ROOTCANAL_INSTANCE_NUM,
     "If it is greater than 0, use an existing rootcanal instance which is "
@@ -227,28 +230,22 @@ DEFINE_int32(
     "If it is greater than 0, use an existing pica instance which is "
     "launched from cuttlefish instance "
     "with pica_instance_num. Else, launch a new pica instance");
-DEFINE_bool(netsim, CF_DEFAULTS_NETSIM,
-            "[Experimental] Connect all radios to netsim.");
 
-DEFINE_bool(netsim_bt, CF_DEFAULTS_NETSIM_BT,
-            "Connect Bluetooth radio to netsim.");
-DEFINE_bool(netsim_uwb, CF_DEFAULTS_NETSIM_UWB,
-            "[Experimental] Connect Uwb radio to netsim.");
+DEFINE_vec(netsim, fmt::format("{}", CF_DEFAULTS_NETSIM),
+           "[Experimental] Connect all radios to netsim.");
+DEFINE_vec(netsim_bt, fmt::format("{}", CF_DEFAULTS_NETSIM_BT),
+           "Connect Bluetooth radio to netsim.");
+DEFINE_vec(netsim_uwb, fmt::format("{}", CF_DEFAULTS_NETSIM_UWB),
+           "[Experimental] Connect Uwb radio to netsim.");
 DEFINE_string(netsim_args, CF_DEFAULTS_NETSIM_ARGS,
               "Space-separated list of netsim args.");
 
 DEFINE_bool(enable_automotive_proxy, CF_DEFAULTS_ENABLE_AUTOMOTIVE_PROXY,
             "Enable the automotive proxy service on the host.");
 
-DEFINE_bool(enable_vhal_proxy_server, CF_DEFAULTS_ENABLE_VHAL_PROXY_SERVER,
-            "Enable the vhal proxy service on the host.");
-DEFINE_int32(vhal_proxy_server_instance_num,
-             CF_DEFAULTS_VHAL_PROXY_SERVER_INSTANCE_NUM,
-             "If it is greater than 0, use an existing vhal proxy server "
-             "instance which is "
-             "launched from cuttlefish instance "
-             "with vhal_proxy_server_instance_num. Else, launch a new vhal "
-             "proxy server instance");
+DEFINE_vec(enable_vhal_proxy_server,
+           fmt::format("{}", CF_DEFAULTS_ENABLE_VHAL_PROXY_SERVER),
+           "Enable the vhal proxy service on the host.");
 
 /**
  * crosvm sandbox feature requires /var/empty and seccomp directory
@@ -333,7 +330,7 @@ DEFINE_vec(
     "with the instance number to support multiple instances");
 
 DEFINE_vec(uuid, CF_DEFAULTS_UUID,
-              "UUID to use for the device. Random if not specified");
+           "UUID to use for the device. Random if not specified");
 DEFINE_vec(daemon, CF_DEFAULTS_DAEMON?"true":"false",
             "Run cuttlefish in background, the launcher exits on boot "
             "completed/failed");
@@ -526,7 +523,8 @@ DEFINE_vec(crosvm_v4l2_proxy, CF_DEFAULTS_CROSVM_V4L2_PROXY,
 DEFINE_vec(use_pmem, "true",
            "Make this flag false to disable pmem with crosvm");
 
-DEFINE_bool(enable_wifi, true, "Enables the guest WIFI. Mainly for Minidroid");
+DEFINE_vec(enable_wifi, fmt::format("{}", CF_DEFAULTS_ENABLE_WIFI),
+           "Enables the guest WIFI. Mainly for Minidroid");
 
 DEFINE_vec(device_external_network, CF_DEFAULTS_DEVICE_EXTERNAL_NETWORK,
            "The mechanism to connect to the public internet.");
@@ -598,6 +596,124 @@ std::string StrForInstance(const std::string& prefix, int num) {
   return stream.str();
 }
 
+const auto& GetGpuModeMap() {
+  static const std::unordered_map<config::GpuMode, GpuMode> kGpuModeMap = {
+      {config::GpuMode::AUTO, GpuMode::Auto},
+      {config::GpuMode::CUSTOM, GpuMode::Custom},
+      {config::GpuMode::DRM_VIRGL, GpuMode::DrmVirgl},
+      {config::GpuMode::GFXSTREAM, GpuMode::Gfxstream},
+      {config::GpuMode::GFXSTREAM_GUEST_ANGLE, GpuMode::GfxstreamGuestAngle},
+      {config::GpuMode::GFXSTREAM_GUEST_ANGLE_HOST_LAVAPIPE,
+       GpuMode::GfxstreamGuestAngleHostLavapipe},
+      {config::GpuMode::GFXSTREAM_GUEST_ANGLE_HOST_SWIFTSHADER,
+       GpuMode::GfxstreamGuestAngleHostSwiftshader},
+      {config::GpuMode::GUEST_SWIFTSHADER, GpuMode::GuestSwiftshader},
+      {config::GpuMode::NONE, GpuMode::None},
+  };
+  return kGpuModeMap;
+}
+
+Result<void> ParseGuestConfigTextProto(const std::string& guest_config_path,
+                                       GuestConfig& guest_config) {
+  static const std::unordered_map<config::DeviceType, DeviceType>
+      kDeviceTypeMap = {{config::DeviceType::Phone, DeviceType::Phone},
+                        {config::DeviceType::Wear, DeviceType::Wear},
+                        {config::DeviceType::Auto, DeviceType::Auto},
+                        {config::DeviceType::Foldable, DeviceType::Foldable},
+                        {config::DeviceType::Tv, DeviceType::Tv},
+                        {config::DeviceType::Minidroid, DeviceType::Minidroid},
+                        {config::DeviceType::Go, DeviceType::Go}};
+
+  config::GuestConfigFile proto_config;
+
+  const auto file_descriptor =
+      open(guest_config_path.c_str(), O_RDONLY | O_CLOEXEC);
+  CF_EXPECT(file_descriptor >= 0);
+
+  google::protobuf::io::FileInputStream file_stream(file_descriptor);
+  const auto result =
+      google::protobuf::TextFormat::Parse(&file_stream, &proto_config);
+  CF_EXPECT(close(file_descriptor) == 0);
+  CF_EXPECT(result == true);
+
+  guest_config.device_type = DeviceType::Unknown;
+  if (proto_config.has_device_type()) {
+    const auto it = kDeviceTypeMap.find(proto_config.device_type());
+    if (it != kDeviceTypeMap.end()) {
+      guest_config.device_type = it->second;
+    }
+  }
+
+  const auto& graphics_config = proto_config.graphics();
+  if (graphics_config.has_gfxstream_supported()) {
+    guest_config.gfxstream_supported = graphics_config.gfxstream_supported();
+  }
+  if (graphics_config.has_gfxstream_gl_program_binary_link_status_supported()) {
+    guest_config.gfxstream_gl_program_binary_link_status_supported =
+        graphics_config.gfxstream_gl_program_binary_link_status_supported();
+  }
+  if (graphics_config.has_bgra_framebuffers_supported()) {
+    guest_config.supports_bgra_framebuffers =
+        graphics_config.bgra_framebuffers_supported();
+  }
+  if (graphics_config.has_prefer_drm_virgl_when_supported()) {
+    guest_config.prefer_drm_virgl_when_supported =
+        graphics_config.prefer_drm_virgl_when_supported();
+  }
+
+  const auto& gpu_mode_map = GetGpuModeMap();
+  for (const auto& candidate : graphics_config.gpu_mode_candidates()) {
+    const auto it = gpu_mode_map.find(static_cast<config::GpuMode>(candidate));
+    CF_EXPECT(it != gpu_mode_map.end());
+    guest_config.gpu_mode_candidates.push_back(it->second);
+  }
+
+  const auto& input_config = proto_config.input();
+  if (input_config.has_mouse_supported()) {
+    guest_config.mouse_supported = input_config.mouse_supported();
+  }
+  if (input_config.has_gamepad_supported()) {
+    guest_config.gamepad_supported = input_config.gamepad_supported();
+  }
+  if (input_config.has_custom_keyboard_config()) {
+    guest_config.custom_keyboard_config =
+        DefaultHostArtifactsPath(input_config.custom_keyboard_config());
+  }
+  if (input_config.has_domkey_mapping_config()) {
+    guest_config.domkey_mapping_config =
+        DefaultHostArtifactsPath(input_config.domkey_mapping_config());
+  }
+
+  if (proto_config.has_audio()) {
+    guest_config.audio_settings = proto_config.audio();
+  }
+
+  const auto& network_config = proto_config.network();
+  if (network_config.has_enforce_mac80211_hwsim()) {
+    guest_config.enforce_mac80211_hwsim =
+        network_config.enforce_mac80211_hwsim();
+  }
+
+  const auto& storage_config = proto_config.storage();
+  if (storage_config.has_blank_data_image_mb()) {
+    guest_config.blank_data_image_mb = storage_config.blank_data_image_mb();
+  }
+
+  const auto& virtualization_config = proto_config.virtualization();
+  if (virtualization_config.has_vhost_user_vsock()) {
+    guest_config.vhost_user_vsock = virtualization_config.vhost_user_vsock();
+  }
+  if (virtualization_config.has_ti50_emulator_path()) {
+    guest_config.ti50_emulator = virtualization_config.ti50_emulator_path();
+  }
+
+  // Unlike with android-info.txt, this defaults to false if not provided in the
+  // proto file.
+  guest_config.lights_server_enabled = proto_config.has_lights();
+
+  return {};
+}
+
 Result<std::string> GetAndroidInfoConfig(
     const std::string& android_info_file_path, const std::string& key) {
   CF_EXPECT(FileExists(android_info_file_path));
@@ -606,6 +722,119 @@ Result<std::string> GetAndroidInfoConfig(
   auto android_info_map = CF_EXPECT(ParseMiscInfo(android_info_contents));
   CF_EXPECT(android_info_map.find(key) != android_info_map.end());
   return android_info_map[key];
+}
+
+Result<void> ParseGuestConfigTxt(const std::string& guest_config_path,
+                                 GuestConfig& guest_config) {
+  auto res_device_type = GetAndroidInfoConfig(guest_config_path, "device_type");
+  // If that "device_type" is not explicitly set, fall back to parse "config".
+  if (!res_device_type.has_value()) {
+    res_device_type = GetAndroidInfoConfig(guest_config_path, "config");
+  }
+  guest_config.device_type = ParseDeviceType(res_device_type.value_or(""));
+
+  auto res = GetAndroidInfoConfig(guest_config_path, "gfxstream");
+  guest_config.gfxstream_supported =
+      res.has_value() && res.value() == "supported";
+
+  res = GetAndroidInfoConfig(guest_config_path,
+                             "gfxstream_gl_program_binary_link_status");
+  guest_config.gfxstream_gl_program_binary_link_status_supported =
+      res.has_value() && res.value() == "supported";
+
+  res = GetAndroidInfoConfig(guest_config_path, "gpu_mode_candidates");
+  if (res.has_value()) {
+    const std::string& gpu_mode_candidates_str = res.value();
+    for (const std::string& candidate_str :
+         android::base::Split(gpu_mode_candidates_str, ",")) {
+      const GpuMode candidate =
+          CF_EXPECTF(GpuModeFromString(candidate_str),
+                     "Failed to parse GPU modes from `gpu_mode_candidates`: {}",
+                     gpu_mode_candidates_str);
+      guest_config.gpu_mode_candidates.push_back(candidate);
+    }
+  }
+
+  auto res_mouse_support = GetAndroidInfoConfig(guest_config_path, "mouse");
+  guest_config.mouse_supported =
+      res_mouse_support.has_value() && res_mouse_support.value() == "supported";
+
+  auto res_gamepad_support = GetAndroidInfoConfig(guest_config_path, "gamepad");
+  guest_config.gamepad_supported = res_gamepad_support.has_value() &&
+                                   res_gamepad_support.value() == "supported";
+
+  auto res_custom_keyboard_config =
+      GetAndroidInfoConfig(guest_config_path, "custom_keyboard");
+  if (res_custom_keyboard_config.has_value()) {
+    guest_config.custom_keyboard_config =
+        DefaultHostArtifactsPath(res_custom_keyboard_config.value());
+  }
+
+  auto res_domkey_mapping_config =
+      GetAndroidInfoConfig(guest_config_path, "domkey_mapping");
+  if (res_domkey_mapping_config.has_value()) {
+    guest_config.domkey_mapping_config =
+        DefaultHostArtifactsPath(res_domkey_mapping_config.value());
+  }
+
+  auto res_bgra_support =
+      GetAndroidInfoConfig(guest_config_path, "supports_bgra_framebuffers");
+  guest_config.supports_bgra_framebuffers =
+      res_bgra_support.value_or("") == "true";
+
+  auto res_vhost_user_vsock =
+      GetAndroidInfoConfig(guest_config_path, "vhost_user_vsock");
+  guest_config.vhost_user_vsock = res_vhost_user_vsock.value_or("") == "true";
+
+  auto res_prefer_drm_virgl_when_supported = GetAndroidInfoConfig(
+      guest_config_path, "prefer_drm_virgl_when_supported");
+  guest_config.prefer_drm_virgl_when_supported =
+      res_prefer_drm_virgl_when_supported.value_or("") == "true";
+
+  auto res_ti50_emulator =
+      GetAndroidInfoConfig(guest_config_path, "ti50_emulator");
+  guest_config.ti50_emulator = res_ti50_emulator.value_or("");
+  auto res_output_audio_streams_count =
+      GetAndroidInfoConfig(guest_config_path, "output_audio_streams_count");
+  if (res_output_audio_streams_count.has_value()) {
+    std::string output_audio_streams_count_str =
+        res_output_audio_streams_count.value();
+    CF_EXPECT(android::base::ParseInt(output_audio_streams_count_str.c_str(),
+                                      &guest_config.output_audio_streams_count),
+              "Failed to parse value \"" << output_audio_streams_count_str
+                                         << "\" for output audio stream count");
+  }
+
+  Result<std::string> enforce_mac80211_hwsim =
+      GetAndroidInfoConfig(guest_config_path, "enforce_mac80211_hwsim");
+  if (enforce_mac80211_hwsim.has_value()) {
+    if (*enforce_mac80211_hwsim == "true") {
+      guest_config.enforce_mac80211_hwsim = true;
+    } else if (*enforce_mac80211_hwsim == "false") {
+      guest_config.enforce_mac80211_hwsim = false;
+    }
+  }
+
+  auto res_blank_data_image_mb =
+      GetAndroidInfoConfig(guest_config_path, "blank_data_image_mb");
+  if (res_blank_data_image_mb.has_value()) {
+    std::string res_blank_data_image_mb_str = res_blank_data_image_mb.value();
+    CF_EXPECT(android::base::ParseInt(res_blank_data_image_mb_str.c_str(),
+                                      &guest_config.blank_data_image_mb),
+              "Failed to parse value \"" << res_blank_data_image_mb_str
+                                         << "\" for blank data image size");
+  }
+
+  if (const Result<std::string> res =
+          GetAndroidInfoConfig(guest_config_path, "lights_server_enabled");
+      res.has_value()) {
+    bool value;
+    if (absl::SimpleAtob(*res, &value)) {
+      guest_config.lights_server_enabled = value;
+    }
+  }
+
+  return {};
 }
 
 #ifdef __ANDROID__
@@ -691,7 +920,7 @@ Result<std::vector<GuestConfig>> ReadGuestConfig() {
       CF_EXPECT(ikconfig_proc.Started() && ikconfig_proc.Wait() == 0,
                 "Failed to extract ikconfig from " << kernel_image_path);
 
-      std::string config = ReadFile(ikconfig_path);
+      std::string config = "\n" + ReadFile(ikconfig_path);
 
       if (config.find("\nCONFIG_ARM=y") != std::string::npos) {
         guest_config.target_arch = Arch::Arm;
@@ -722,103 +951,26 @@ Result<std::vector<GuestConfig>> ReadGuestConfig() {
       unlink(ikconfig_path.c_str());
     }
 
-    std::string instance_android_info_txt;
-    if (instance_index >= system_image_dir.size()) {
-      // in case this is the same image being launhced multiple times
-      // the same flag is used for all instances
-      instance_android_info_txt = system_image_dir[0] + "/android-info.txt";
+    // in case 'instance_index >= system_image_dir.size()' it is the same image
+    // being launhced multiple times the same flag is used for all instances
+    const auto& system_dir =
+        system_image_dir[instance_index >= system_image_dir.size()
+                             ? 0
+                             : instance_index];
+
+    constexpr char kGuestConfigFilename[] = "cuttlefish-guest-config.txtpb";
+    const std::string guest_config_path =
+        system_dir + "/" + kGuestConfigFilename;
+    if (FileExists(guest_config_path)) {
+      LOG(INFO) << "Guest config found: " << guest_config_path;
+      CF_EXPECT(ParseGuestConfigTextProto(guest_config_path, guest_config),
+                "Failed to parse textproto.");
     } else {
-      instance_android_info_txt =
-          system_image_dir[instance_index] + "/android-info.txt";
-    }
-
-    auto res = GetAndroidInfoConfig(instance_android_info_txt, "device_type");
-    // If that "device_type" is not explicitly set, fall back to parse "config".
-    if (!res.ok()) {
-      res = GetAndroidInfoConfig(instance_android_info_txt, "config");
-    }
-    guest_config.device_type = ParseDeviceType(res.value_or(""));
-
-    res = GetAndroidInfoConfig(instance_android_info_txt, "gfxstream");
-    guest_config.gfxstream_supported =
-        res.ok() && res.value() == "supported";
-
-    res = GetAndroidInfoConfig(instance_android_info_txt,
-                               "gfxstream_gl_program_binary_link_status");
-    guest_config.gfxstream_gl_program_binary_link_status_supported =
-        res.ok() && res.value() == "supported";
-
-    auto res_mouse_support =
-        GetAndroidInfoConfig(instance_android_info_txt, "mouse");
-    guest_config.mouse_supported =
-        res_mouse_support.ok() && res_mouse_support.value() == "supported";
-
-    auto res_gamepad_support =
-        GetAndroidInfoConfig(instance_android_info_txt, "gamepad");
-    guest_config.gamepad_supported =
-        res_gamepad_support.ok() && res_gamepad_support.value() == "supported";
-
-    auto res_custom_keyboard_config =
-        GetAndroidInfoConfig(instance_android_info_txt, "custom_keyboard");
-    if (res_custom_keyboard_config.ok()) {
-      guest_config.custom_keyboard_config =
-          DefaultHostArtifactsPath(res_custom_keyboard_config.value());
-    }
-
-    auto res_domkey_mapping_config =
-        GetAndroidInfoConfig(instance_android_info_txt, "domkey_mapping");
-    if (res_domkey_mapping_config.ok()) {
-      guest_config.domkey_mapping_config =
-          DefaultHostArtifactsPath(res_domkey_mapping_config.value());
-    }
-
-    auto res_bgra_support = GetAndroidInfoConfig(instance_android_info_txt,
-                                                 "supports_bgra_framebuffers");
-    guest_config.supports_bgra_framebuffers =
-        res_bgra_support.value_or("") == "true";
-
-    auto res_vhost_user_vsock =
-        GetAndroidInfoConfig(instance_android_info_txt, "vhost_user_vsock");
-    guest_config.vhost_user_vsock = res_vhost_user_vsock.value_or("") == "true";
-
-    auto res_prefer_drm_virgl_when_supported = GetAndroidInfoConfig(
-        instance_android_info_txt, "prefer_drm_virgl_when_supported");
-    guest_config.prefer_drm_virgl_when_supported =
-        res_prefer_drm_virgl_when_supported.value_or("") == "true";
-
-    auto res_ti50_emulator =
-        GetAndroidInfoConfig(instance_android_info_txt, "ti50_emulator");
-    guest_config.ti50_emulator = res_ti50_emulator.value_or("");
-    auto res_output_audio_streams_count = GetAndroidInfoConfig(
-        instance_android_info_txt, "output_audio_streams_count");
-    if (res_output_audio_streams_count.ok()) {
-      std::string output_audio_streams_count_str =
-          res_output_audio_streams_count.value();
-      CF_EXPECT(
-          android::base::ParseInt(output_audio_streams_count_str.c_str(),
-                                  &guest_config.output_audio_streams_count),
-          "Failed to parse value \"" << output_audio_streams_count_str
-                                     << "\" for output audio stream count");
-    }
-
-    Result<std::string> enforce_mac80211_hwsim = GetAndroidInfoConfig(
-        instance_android_info_txt, "enforce_mac80211_hwsim");
-    if (enforce_mac80211_hwsim.ok()) {
-      if (*enforce_mac80211_hwsim == "true") {
-        guest_config.enforce_mac80211_hwsim = true;
-      } else if (*enforce_mac80211_hwsim == "false") {
-        guest_config.enforce_mac80211_hwsim = false;
-      }
-    }
-
-    auto res_blank_data_image_mb =
-        GetAndroidInfoConfig(instance_android_info_txt, "blank_data_image_mb");
-    if (res_blank_data_image_mb.ok()) {
-      std::string res_blank_data_image_mb_str = res_blank_data_image_mb.value();
-      CF_EXPECT(android::base::ParseInt(res_blank_data_image_mb_str.c_str(),
-                                        &guest_config.blank_data_image_mb),
-                "Failed to parse value \"" << res_blank_data_image_mb_str
-                                           << "\" for blank data image size");
+      const std::string android_info_txt_path =
+          system_dir + "/android-info.txt";
+      LOG(INFO) << "Defaulting to `android-info.txt` because guest protobuf "
+                   "config is missing.";
+      CF_EXPECT(ParseGuestConfigTxt(android_info_txt_path, guest_config));
     }
 
     guest_configs.push_back(guest_config);
@@ -1042,12 +1194,16 @@ Result<std::vector<int>> GetDataImageFlagOrGuestIntValueForInstances(
         if ((flag_vec[instance_index] == "unset" ||
              flag_vec[instance_index] == "\"unset\"") &&
             instance_index == 0) {
-          first_unset = true;
-        } else {
           CF_EXPECT(android::base::ParseInt(default_value,
                                             &value_vec[instance_index]),
                     "Failed to parse value \"" << default_value << "\" for "
                                                << flag_name);
+          first_unset = true;
+        } else {
+          CF_EXPECT(android::base::ParseInt(flag_vec[instance_index],
+                                            &value_vec[instance_index]),
+                    "Failed to parse value \"" << flag_vec[instance_index]
+                                               << "\" for " << flag_name);
           continue;
         }
       } else {
@@ -1172,9 +1328,8 @@ std::string DefaultBootloaderArchDir(Arch arch) {
 } // namespace
 
 Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
-    const std::string& root_dir,
-    const std::vector<GuestConfig>& guest_configs,
-    fruit::Injector<>& injector, const FetcherConfig& fetcher_config) {
+    const std::string& root_dir, const std::vector<GuestConfig>& guest_configs,
+    fruit::Injector<>& injector, const FetcherConfigs& fetcher_configs) {
   CuttlefishConfig tmp_config_obj;
   // If a snapshot path is provided, do not read all flags to set up the config.
   // Instead, read the config that was saved at time of snapshot and restore
@@ -1287,33 +1442,54 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
   tmp_config_obj.set_ap_rootfs_image(ap_rootfs_image);
   tmp_config_obj.set_ap_kernel_image(FLAGS_ap_kernel_image);
 
-  // netsim flags allow all radios or selecting a specific radio
-  bool is_any_netsim = FLAGS_netsim || FLAGS_netsim_bt || FLAGS_netsim_uwb;
-  bool is_bt_netsim = FLAGS_netsim || FLAGS_netsim_bt;
-  bool is_uwb_netsim = FLAGS_netsim || FLAGS_netsim_uwb;
-
-  // crosvm should create fifos for Bluetooth
-  tmp_config_obj.set_enable_host_bluetooth(FLAGS_enable_host_bluetooth ||
-                                           is_bt_netsim);
-
-  // rootcanal and bt_connector should handle Bluetooth (instead of netsim)
-  tmp_config_obj.set_enable_host_bluetooth_connector(FLAGS_enable_host_bluetooth && !is_bt_netsim);
-
   tmp_config_obj.set_enable_host_nfc(FLAGS_enable_host_nfc);
   tmp_config_obj.set_enable_host_nfc_connector(FLAGS_enable_host_nfc);
 
+  // old flags but vectorized for multi-device instances
+  int32_t instances_size = instance_nums.size();
+  // get flag default values and store into map
+  auto name_to_default_value = CurrentFlagsToDefaultValue();
+
+  // netsim flags allow all radios or selecting a specific radio
+  std::vector<bool> netsim_all_radios_vec =
+      CF_EXPECT(GET_FLAG_BOOL_VALUE(netsim));
+  bool any_netsim_all_radios =
+      std::any_of(netsim_all_radios_vec.begin(), netsim_all_radios_vec.end(),
+                  [](bool e) { return e; });
+  std::vector<bool> netsim_bt_vec = CF_EXPECT(GET_FLAG_BOOL_VALUE(netsim_bt));
+  bool any_netsim_bt = std::any_of(netsim_bt_vec.begin(), netsim_bt_vec.end(),
+                                   [](bool e) { return e; });
+  std::vector<bool> netsim_uwb_vec = CF_EXPECT(GET_FLAG_BOOL_VALUE(netsim_uwb));
+  bool any_netsim_uwb = std::any_of(
+      netsim_uwb_vec.begin(), netsim_uwb_vec.end(), [](bool e) { return e; });
+  bool netsim_has_bt = any_netsim_all_radios || any_netsim_bt;
+  bool netsim_has_uwb = any_netsim_all_radios || any_netsim_uwb;
+
   // These flags inform NetsimServer::ResultSetup which radios it owns.
-  if (is_bt_netsim) {
+  if (netsim_has_bt) {
     tmp_config_obj.netsim_radio_enable(CuttlefishConfig::NetsimRadio::Bluetooth);
   }
+  if (netsim_has_uwb) {
+    tmp_config_obj.netsim_radio_enable(CuttlefishConfig::NetsimRadio::Uwb);
+  }
+
+  bool any_not_netsim_bt = false;
+  bool any_not_netsim_uwb = false;
+  for (int32_t i = 0; i < instances_size; ++i) {
+    any_not_netsim_bt |= !netsim_all_radios_vec[i] && !netsim_bt_vec[i];
+    any_not_netsim_uwb |= !netsim_all_radios_vec[i] && !netsim_uwb_vec[i];
+  }
+
+  std::vector<bool> enable_host_bluetooth_vec =
+      CF_EXPECT(GET_FLAG_BOOL_VALUE(enable_host_bluetooth));
+
   // end of vectorize ap_rootfs_image, ap_kernel_image, wmediumd_config
 
   tmp_config_obj.set_enable_automotive_proxy(FLAGS_enable_automotive_proxy);
 
-  // get flag default values and store into map
-  auto name_to_default_value = CurrentFlagsToDefaultValue();
-  // old flags but vectorized for multi-device instances
-  int32_t instances_size = instance_nums.size();
+  std::vector<bool> enable_vhal_proxy_server_vec =
+      CF_EXPECT(GET_FLAG_BOOL_VALUE(enable_vhal_proxy_server));
+
   std::vector<std::string> gnss_file_paths =
       CF_EXPECT(GET_FLAG_STR_VALUE(gnss_file_path));
   std::vector<std::string> fixed_location_file_paths =
@@ -1344,12 +1520,15 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
       CF_EXPECT(GET_FLAG_STR_VALUE(userdata_format));
   std::vector<bool> guest_enforce_security_vec = CF_EXPECT(GET_FLAG_BOOL_VALUE(
       guest_enforce_security));
+  std::vector<std::string> serial_number_vec =
+      CF_EXPECT(GET_FLAG_STR_VALUE(serial_number));
   std::vector<bool> use_random_serial_vec = CF_EXPECT(GET_FLAG_BOOL_VALUE(
       use_random_serial));
   std::vector<bool> use_allocd_vec = CF_EXPECT(GET_FLAG_BOOL_VALUE(use_allocd));
   std::vector<bool> use_sdcard_vec = CF_EXPECT(GET_FLAG_BOOL_VALUE(use_sdcard));
   std::vector<bool> pause_in_bootloader_vec = CF_EXPECT(GET_FLAG_BOOL_VALUE(
       pause_in_bootloader));
+  std::vector<std::string> uuid_vec = CF_EXPECT(GET_FLAG_STR_VALUE(uuid));
   std::vector<bool> daemon_vec = CF_EXPECT(GET_FLAG_BOOL_VALUE(daemon));
   std::vector<bool> enable_minimal_mode_vec = CF_EXPECT(GET_FLAG_BOOL_VALUE(
       enable_minimal_mode));
@@ -1525,15 +1704,7 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
   if (FLAGS_pica_instance_num > 0) {
     pica_instance_num = FLAGS_pica_instance_num - 1;
   }
-  tmp_config_obj.set_enable_host_uwb(FLAGS_enable_host_uwb || is_uwb_netsim);
-
-  // netsim has its own connector for uwb
-  tmp_config_obj.set_enable_host_uwb_connector(FLAGS_enable_host_uwb &&
-                                               !is_uwb_netsim);
-
-  if (is_uwb_netsim) {
-    tmp_config_obj.netsim_radio_enable(CuttlefishConfig::NetsimRadio::Uwb);
-  }
+  tmp_config_obj.set_enable_host_uwb(FLAGS_enable_host_uwb || any_netsim_uwb);
 
   tmp_config_obj.set_pica_uci_port(7000 + pica_instance_num);
   LOG(DEBUG) << "launch pica: " << (FLAGS_pica_instance_num <= 0);
@@ -1541,17 +1712,6 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
   auto straced = android::base::Tokenize(FLAGS_straced_host_executables, ",");
   std::set<std::string> straced_set(straced.begin(), straced.end());
   tmp_config_obj.set_straced_host_executables(straced_set);
-
-  auto vhal_proxy_server_instance_num = *instance_nums.begin() - 1;
-  if (FLAGS_vhal_proxy_server_instance_num > 0) {
-    vhal_proxy_server_instance_num = FLAGS_vhal_proxy_server_instance_num - 1;
-  }
-  tmp_config_obj.set_vhal_proxy_server_port(
-      cuttlefish::vhal_proxy_server::kDefaultEthPort +
-      vhal_proxy_server_instance_num);
-  LOG(DEBUG) << "launch vhal proxy server: "
-             << (FLAGS_enable_vhal_proxy_server &&
-                 vhal_proxy_server_instance_num <= 0);
 
   tmp_config_obj.set_kvm_path(FLAGS_kvm_path);
   tmp_config_obj.set_vhost_vsock_path(FLAGS_vhost_vsock_path);
@@ -1566,7 +1726,11 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
 
   mutable_env_config.set_group_uuid(std::time(0));
 
-  mutable_env_config.set_enable_wifi(FLAGS_enable_wifi);
+  std::vector<bool> enable_wifi_vec =
+      CF_EXPECT(GET_FLAG_BOOL_VALUE(enable_wifi));
+  bool enable_wifi = std::any_of(enable_wifi_vec.begin(), enable_wifi_vec.end(),
+                                 [](bool e) { return e; });
+  mutable_env_config.set_enable_wifi(enable_wifi);
 
   mutable_env_config.set_vhost_user_mac80211_hwsim(
       FLAGS_vhost_user_mac80211_hwsim);
@@ -1577,7 +1741,7 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
   // vhost_user_mac80211_hwsim is not specified.
   const bool start_wmediumd = tmp_config_obj.virtio_mac80211_hwsim() &&
                               FLAGS_vhost_user_mac80211_hwsim.empty() &&
-                              FLAGS_enable_wifi;
+                              enable_wifi;
   if (start_wmediumd) {
     auto vhost_user_socket_path =
         env_config.PerEnvironmentUdsPath("vhost_user_mac80211");
@@ -1604,6 +1768,20 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
   auto num_to_webrtc_device_id_flag_map =
       CF_EXPECT(CreateNumToWebrtcDeviceIdMap(tmp_config_obj, instance_nums,
                                              FLAGS_webrtc_device_id));
+  size_t provided_serials_cnt =
+      android::base::Split(FLAGS_serial_number, ",").size();
+  CF_EXPECTF(
+      provided_serials_cnt == 1 || provided_serials_cnt == instances_size,
+      "Must have a single serial number prefix or one serial number per "
+      "instance, have {} but expectected {}",
+      provided_serials_cnt, instances_size);
+  if (provided_serials_cnt == 1 && instances_size > 1) {
+    // Make sure the serial numbers are different when running multiple
+    // instances and using the default value for the flag
+    for (size_t i = 0; i < instance_nums.size(); ++i) {
+      serial_number_vec[i] += std::to_string(instance_nums[i]);
+    }
+  }
   for (const auto& num : instance_nums) {
     IfaceConfig iface_config;
     if (use_allocd_vec[instance_index]) {
@@ -1676,6 +1854,10 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
 
     instance.set_audio_output_streams_count(
         guest_configs[instance_index].output_audio_streams_count);
+    const auto& audio_settings = guest_configs[instance_index].audio_settings;
+    if (audio_settings.has_value()) {
+      instance.set_audio_settings(audio_settings.value());
+    }
 
     // jcardsim
     instance.set_enable_jcard_simulator(
@@ -1726,7 +1908,7 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
       instance.set_serial_number(
           RandomSerialNumber("CFCVD" + std::to_string(num)));
     } else {
-      instance.set_serial_number(FLAGS_serial_number + std::to_string(num));
+      instance.set_serial_number(serial_number_vec[instance_index]);
     }
 
     instance.set_grpc_socket_path(const_instance.PerInstanceGrpcSocketPath(""));
@@ -1834,6 +2016,7 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
     instance.set_data_policy(data_policy_vec[instance_index]);
 
     instance.set_mobile_bridge_name(StrForInstance("cvd-mbr-", num));
+    instance.set_has_wifi_card(enable_wifi_vec[instance_index]);
     instance.set_wifi_bridge_name("cvd-wbr");
     instance.set_ethernet_bridge_name("cvd-ebr");
     instance.set_mobile_tap_name(iface_config.mobile_tap.name);
@@ -1852,7 +2035,24 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
 
     instance.set_ethernet_tap_name(iface_config.ethernet_tap.name);
 
-    instance.set_uuid(FLAGS_uuid);
+    // crosvm should create fifos for Bluetooth
+    bool enable_host_bluetooth = enable_host_bluetooth_vec[instance_index];
+    bool is_netsim_all = netsim_all_radios_vec[instance_index];
+    bool is_bt_netsim = is_netsim_all || netsim_bt_vec[instance_index];
+    // or is_bt_netsim is here for backwards compatibility only
+    instance.set_has_bluetooth(enable_host_bluetooth || is_bt_netsim);
+    // rootcanal and bt_connector should handle Bluetooth (instead of netsim)
+    instance.set_enable_host_bluetooth_connector(enable_host_bluetooth &&
+                                                 !is_bt_netsim);
+
+    bool is_uwb_netsim = is_netsim_all || netsim_uwb_vec[instance_index];
+    // netsim has its own connector for uwb
+    instance.set_enable_host_uwb_connector(FLAGS_enable_host_uwb &&
+        !is_uwb_netsim);
+
+    bool is_any_netsim = is_netsim_all || is_bt_netsim || is_uwb_netsim;
+
+    instance.set_uuid(uuid_vec[instance_index]);
 
     instance.set_environment_name(environment_name);
 
@@ -1862,6 +2062,11 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
     instance.set_adb_host_port(6520 + num - 1);
     instance.set_adb_ip_and_port("0.0.0.0:" + std::to_string(6520 + num - 1));
     instance.set_fastboot_host_port(const_instance.adb_host_port());
+
+    instance.set_enable_vhal_proxy_server(
+        enable_vhal_proxy_server_vec[instance_index]);
+    instance.set_vhal_proxy_server_port(
+        cuttlefish::vhal_proxy_server::kDefaultEthPort + num - 1);
 
     std::uint8_t ethernet_mac[6] = {};
     std::uint8_t mobile_mac[6] = {};
@@ -1880,10 +2085,12 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
     instance.set_tombstone_receiver_port(calc_vsock_port(6600));
     instance.set_audiocontrol_server_port(
         9410); /* OK to use the same port number across instances */
-    instance.set_lights_server_port(calc_vsock_port(6900));
+    if (guest_configs[instance_index].lights_server_enabled) {
+      instance.set_lights_server_port(calc_vsock_port(6900));
+    }
 
     // gpu related settings
-    const std::string gpu_mode = CF_EXPECT(ConfigureGpuSettings(
+    const GpuMode gpu_mode = CF_EXPECT(ConfigureGpuSettings(
         graphics_availability, gpu_mode_vec[instance_index],
         gpu_vhost_user_mode_vec[instance_index],
         gpu_renderer_features_vec[instance_index],
@@ -1896,8 +2103,8 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
     instance.set_restart_subprocesses(restart_subprocesses_vec[instance_index]);
     instance.set_gpu_capture_binary(gpu_capture_binary_vec[instance_index]);
     if (!gpu_capture_binary_vec[instance_index].empty()) {
-      CF_EXPECT(gpu_mode == kGpuModeGfxstream ||
-                    gpu_mode == kGpuModeGfxstreamGuestAngle,
+      CF_EXPECT(gpu_mode == GpuMode::Gfxstream ||
+                    gpu_mode == GpuMode::GfxstreamGuestAngle,
                 "GPU capture only supported with --gpu_mode=gfxstream");
 
       // GPU capture runs in a detached mode where the "launcher" process
@@ -1909,15 +2116,15 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
     instance.set_hwcomposer(hwcomposer_vec[instance_index]);
     if (!hwcomposer_vec[instance_index].empty()) {
       if (hwcomposer_vec[instance_index] == kHwComposerRanchu) {
-        CF_EXPECT(gpu_mode != kGpuModeDrmVirgl,
+        CF_EXPECT(gpu_mode != GpuMode::DrmVirgl,
                   "ranchu hwcomposer not supported with --gpu_mode=drm_virgl");
       }
     }
 
     if (hwcomposer_vec[instance_index] == kHwComposerAuto) {
-      if (gpu_mode == kGpuModeDrmVirgl) {
+      if (gpu_mode == GpuMode::DrmVirgl) {
         instance.set_hwcomposer(kHwComposerDrm);
-      } else if (gpu_mode == kGpuModeNone) {
+      } else if (gpu_mode == GpuMode::None) {
         instance.set_hwcomposer(kHwComposerNone);
       } else {
         instance.set_hwcomposer(kHwComposerRanchu);
@@ -1948,7 +2155,7 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
     // auto-enabling sandbox when gpu is enabled (b/152323505).
     default_enable_sandbox += comma_str;
     default_enable_virtiofs += comma_str;
-    if (gpu_mode != kGpuModeGuestSwiftshader) {
+    if (gpu_mode != GpuMode::GuestSwiftshader) {
       // original code, just moved to each instance setting block
       default_enable_sandbox += "false";
       default_enable_virtiofs += "false";
@@ -2059,16 +2266,13 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
 
     instance.set_start_netsim(is_first_instance && is_any_netsim);
 
-    instance.set_start_rootcanal(is_first_instance && !is_bt_netsim &&
+    instance.set_start_rootcanal(is_first_instance && any_not_netsim_bt &&
                                  (FLAGS_rootcanal_instance_num <= 0));
 
     instance.set_start_casimir(is_first_instance && FLAGS_casimir_instance_num <= 0);
 
-    instance.set_start_pica(is_first_instance && !is_uwb_netsim &&
+    instance.set_start_pica(is_first_instance && any_not_netsim_uwb &&
                             FLAGS_pica_instance_num <= 0);
-    instance.set_start_vhal_proxy_server(
-        is_first_instance && FLAGS_enable_vhal_proxy_server &&
-        FLAGS_vhal_proxy_server_instance_num <= 0);
 
     // TODO(b/288987294) Remove this when separating environment is done
     bool instance_start_wmediumd = is_first_instance && start_wmediumd;
@@ -2189,7 +2393,7 @@ Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
                 calculated_gpu_mode_vec),
             "The set of flags is incompatible with snapshot");
 
-  CF_EXPECT(DiskImageFlagsVectorization(tmp_config_obj, fetcher_config));
+  CF_EXPECT(DiskImageFlagsVectorization(tmp_config_obj, fetcher_configs));
 
   return tmp_config_obj;
 }
@@ -2284,7 +2488,7 @@ Result<void> SetDefaultFlagsForCrosvm(
   std::set<Arch> supported_archs{Arch::X86_64};
   bool default_enable_sandbox =
       supported_archs.find(HostArch()) != supported_archs.end() &&
-      EnsureDirectoryExists(kCrosvmVarEmptyDir).ok() &&
+      EnsureDirectoryExists(kCrosvmVarEmptyDir).has_value() &&
       IsDirectoryEmpty(kCrosvmVarEmptyDir) && !IsRunningInContainer();
 
   std::vector<std::string> system_image_dir =
@@ -2359,7 +2563,8 @@ Result<void> SetDefaultFlagsForCrosvm(
 
 void SetDefaultFlagsForGem5() {
   // TODO: Add support for gem5 gpu models
-  SetCommandLineOptionWithMode("gpu_mode", kGpuModeGuestSwiftshader,
+  SetCommandLineOptionWithMode("gpu_mode",
+                               GpuModeString(GpuMode::GuestSwiftshader).c_str(),
                                SET_FLAGS_DEFAULT);
 
   SetCommandLineOptionWithMode("cpus", "1", SET_FLAGS_DEFAULT);

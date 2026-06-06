@@ -41,6 +41,9 @@ $(call inherit-product, device/google/cuttlefish/shared/phone/device_vendor.mk)
 # Nested virtualization support
 $(call inherit-product, packages/modules/Virtualization/apex/product_packages.mk)
 
+# AiSeal feature
+$(call inherit-product, device/google/cuttlefish/shared/aiseal/device_vendor.mk)
+
 #
 # Special settings for the target
 #
@@ -64,9 +67,18 @@ PRODUCT_VENDOR_PROPERTIES += \
 
 # Ignore all Android.mk files
 PRODUCT_IGNORE_ALL_ANDROIDMK := true
-# TODO(b/342327756, b/342330305): Allow the following Android.mk files
-PRODUCT_ALLOWED_ANDROIDMK_FILES := art/Android.mk
+
+ifneq ($(CLANG_COVERAGE),true)
+ifneq ($(NATIVE_COVERAGE),true)
+USE_SOONG_DEFINED_SYSTEM_IMAGE := true
+PRODUCT_SOONG_DEFINED_SYSTEM_IMAGE := aosp_shared_system_image
+endif # NATIVE_COVERAGE
+endif # CLANG_COVERAGE
 
 ifeq ($(TARGET_PRODUCT),aosp_cf_x86_64_only_phone)
 PRODUCT_SOONG_ONLY := $(RELEASE_SOONG_ONLY_CUTTLEFISH)
+endif
+
+ifeq ($(TARGET_PRODUCT),aosp_cf_x86_64_only_phone)
+PRODUCT_SOONG_INCREMENTAL_ANALYSIS := $(RELEASE_SOONG_INCREMENTAL_ANALYSIS)
 endif

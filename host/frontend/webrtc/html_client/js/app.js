@@ -333,6 +333,10 @@ class DeviceControlApp {
 
     createSelectListener('display-spec-preset-select', () => this.#updateDisplaySpecFrom());
     createButtonListener('display-add-confirm', null, this.#deviceConnection, evt => this.#onDisplayAdditionConfirm(evt));
+    createButtonListener('display-single-row-button', null, this.#deviceConnection, evt => setDisplaysToVerticalStack(evt));
+    createButtonListener('display-vertical-stacking-button', null, this.#deviceConnection, evt => setDisplaysToSingleRow(evt));
+    createButtonListener('display-remove-modal-confirm', null, this.#deviceConnection, () => this.#handleDisplayRemovalModalAction('confirm'));
+    createButtonListener('display-remove-modal-cancel', null, this.#deviceConnection, () => this.#handleDisplayRemovalModalAction('cancel'));
 
     if (this.#deviceConnection.description.custom_control_panel_buttons.length >
         0) {
@@ -521,10 +525,6 @@ class DeviceControlApp {
     const xyz_val = document.getElementsByClassName('rotation-slider-value');
     const xyz_range = document.getElementsByClassName('rotation-slider-range');
 
-    // TODO: move to webrtc backend.
-    // Inject sensors with new values.
-    adbShell(`/vendor/bin/cuttlefish_sensor_injection motion ${acc_update[0]} ${acc_update[1]} ${acc_update[2]} ${mgn_update[0]} ${mgn_update[1]} ${mgn_update[2]} ${gyro_update[0]} ${gyro_update[1]} ${gyro_update[2]}`);
-
     // Display new sensor values after injection.
     acc_val.textContent = `${acc_update[0]} ${acc_update[1]} ${acc_update[2]}`;
     mgn_val.textContent = `${mgn_update[0]} ${mgn_update[1]} ${mgn_update[2]}`;
@@ -605,10 +605,10 @@ class DeviceControlApp {
     }
 
     var filename= file_selector.files[0];
-    if (filename.type.match('\gpx')) {
+    if (filename.name.endsWith('.gpx')) {
       console.debug("import Gpx locations handling");
       loadFile(onLoad_send_gpx_data);
-    } else if(filename.type.match('\kml')){
+    } else if(filename.name.endsWith('.kml')){
       console.debug("import Kml locations handling");
       loadFile(onLoad_send_kml_data);
     }
@@ -681,12 +681,26 @@ class DeviceControlApp {
     this.#deviceConnection.sendControlMessage(JSON.stringify(message));
   }
 
+  #handleDisplayRemovalModalAction(action) {
+    const removeModalElement = document.getElementById('display-remove-modal');
+    const removeDisplayId = removeModalElement.dataset.removal_display_id;
+    let removeButtonId = removeDisplayId + '_remove_button';
+    if (action === 'confirm') {
+      this.#removeDisplay(removeDisplayId);
+    } else {
+      // Clear the dataset on cancel.
+      delete removeModalElement.dataset.removal_display_id;
+    }
+    hideModal(removeButtonId,'display-remove-modal');
+  }
+
   #removeDisplay(displayId) {
     const message = {
       command: 'remove-display',
       display_id: displayId
     };
     this.#deviceConnection.sendControlMessage(JSON.stringify(message));
+    console.debug(`display_id being removed in the removeDisplay function=${displayId}`);
   }
 
   #showWebrtcError() {
@@ -944,11 +958,8 @@ class DeviceControlApp {
         deviceDisplayInfo.id = stream_id + '_info';
 
         let deviceDisplayRemoveButton =
-          displayFragment.querySelector('.device-display-remove-button');
-        deviceDisplayRemoveButton.id = stream_id + '_remove_button';
-        deviceDisplayRemoveButton.addEventListener('mousedown', () => {
-          this.#removeDisplay(display_id);
-        });
+          displayFragment.querySelector('.device-display-remove-modal-button');
+        deviceDisplayRemoveButton.id = display_id + '_remove_button';
 
         deviceDisplayVideo = displayFragment.querySelector('video');
         deviceDisplayVideo.id = stream_id;
@@ -967,6 +978,17 @@ class DeviceControlApp {
 
         deviceDisplays.appendChild(displayFragment);
 
+        createModalButton(deviceDisplayRemoveButton.id , 'display-remove-modal', null);
+        let removeModalElement = document.getElementById('display-remove-modal');
+        createButtonListener(deviceDisplayRemoveButton.id, null, this.#deviceConnection, () => {
+          let removeDisplayText = document.getElementById('display-remove-text');
+
+          // Store the display ID of the most recently clicked trash icon.
+          // This prevents the deletion of multiple displays.
+          removeDisplayText.textContent = `Delete the display ${display_id} ?`;
+          removeModalElement.dataset.removal_display_id = display_id;
+        });
+
         // Confusingly, events for adding tracks occur on the peer connection
         // but events for removing tracks occur on the stream.
         stream.addEventListener('removetrack', evt => {
@@ -984,6 +1006,17 @@ class DeviceControlApp {
           deviceDisplays.removeChild(deviceDisplay);
         }
       }
+    }
+
+    const displayVideos = deviceDisplays.querySelectorAll('.device-display-video');
+    const controlsAndDisplays = document.getElementById('controls-and-displays');
+    if (displayVideos.length <= 1) {
+      controlsAndDisplays.classList.remove('multiple-displays');
+
+      // When there is one display, the alignment mode becomes 'single-row'.
+      setDisplaysToSingleRow();
+    } else {
+      controlsAndDisplays.classList.add('multiple-displays');
     }
 
     this.#updateDeviceDisplaysInfo();
@@ -1084,8 +1117,6 @@ class DeviceControlApp {
 
     // Start the adb connection if it is not already started.
     this.#initializeAdb();
-    // TODO(b/297361564)
-    this.#onMotionChanged();
   }
 
   #onRotateLeftButton(e) {

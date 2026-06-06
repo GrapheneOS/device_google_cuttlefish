@@ -26,6 +26,8 @@
 #include "host/libs/config/cuttlefish_config.h"
 #include "host/libs/config/fetcher_config.h"
 
+#include "guest_config.pb.h"
+
 namespace cuttlefish {
 
 struct GuestConfig {
@@ -45,16 +47,18 @@ struct GuestConfig {
   std::optional<std::string> custom_keyboard_config;
   std::optional<std::string> domkey_mapping_config;
   int output_audio_streams_count = 1;
+  std::optional<::cuttlefish::config::Audio> audio_settings;
   std::optional<bool> enforce_mac80211_hwsim;
   int blank_data_image_mb = 0;
+  bool lights_server_enabled = true; // true for backwards compatibility
+  std::vector<GpuMode> gpu_mode_candidates;
 };
 
 Result<std::vector<GuestConfig>> GetGuestConfigAndSetDefaults();
 // Must be called after ParseCommandLineFlags.
 Result<CuttlefishConfig> InitializeCuttlefishConfiguration(
-    const std::string& root_dir,
-    const std::vector<GuestConfig>& guest_configs,
-    fruit::Injector<>& injector, const FetcherConfig& fetcher_config);
+    const std::string& root_dir, const std::vector<GuestConfig>& guest_configs,
+    fruit::Injector<>& injector, const FetcherConfigs& fetcher_configs);
 
 std::string GetConfigFilePath(const CuttlefishConfig& config);
 std::string GetSeccompPolicyDir();

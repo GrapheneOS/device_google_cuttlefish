@@ -20,675 +20,199 @@ import com.android.tradefed.device.ITestDevice;
 import com.android.tradefed.log.LogUtil.CLog;
 import com.android.tradefed.util.CommandResult;
 import com.android.tradefed.util.CommandStatus;
-import java.io.Closeable;
-import java.io.IOException;
-import java.util.EnumSet;
 import java.util.List;
+import org.junit.Assert;
 
-/**
- * Manages setup and configuration of Virtual KMS (VKMS) for display emulation
- * through shell commands. Provides an interface for creating and managing
- * displays in CF
- */
-public class CfVkmsTester implements Closeable {
-    private static final String VKMS_BASE_DIR = "/config/vkms/my-vkms";
+public class CfVkmsTester implements AutoCloseable {
 
-    // DRM resource types
-    private enum DrmResource {
-        CONNECTOR("connectors/CON_"),
-        CRTC("crtcs/CRTC_"),
-        ENCODER("encoders/ENC_"),
-        PLANE("planes/PLA_");
+  public static final long DISPLAY_BRINGUP_TIMEOUT_MS = 30000;
 
-        private final String basePath;
+  private static final String CMD_SETUP = "setup";
+  private static final String CMD_HOTPLUG = "hotplug";
+  private static final String CMD_TEARDOWN = "reset";
+  public static final long POLL_INTERVAL_MS = 1000;
 
-        DrmResource(String basePath) {
-            this.basePath = basePath;
-        }
+  public enum Monitor {
+    // eDP
+    REDRIX,
 
-        public String getBasePath() {
-            return basePath;
-        }
+    // DP (DisplayPort)
+    HP_SPECTRE32_4K_DP,
+    DEL_61463_DELL_U2410_DP,
+    ACI_9713_ASUS_VE258_DP,
+
+    // HDMI
+    ACI_9155_ASUS_VH238_HDMI,
+    HWP_12447_HP_Z24i_HDMI;
+  }
+
+  public static class VkmsConnectorSetup {
+    private final Monitor monitor;
+    private final int additionalOverlayPlanes;
+    private final boolean enabledAtStart;
+
+    private VkmsConnectorSetup(Monitor monitor, int additionalOverlayPlanes, boolean enabledAtStart) {
+      this.monitor = monitor;
+      this.additionalOverlayPlanes = additionalOverlayPlanes;
+      this.enabledAtStart = enabledAtStart;
     }
 
-    /**
-     * Connector types as defined in libdrm's drm_mode.h.
-     * @see <a
-     *     href="https://cs.android.com/android/platform/superproject/main/+/main:external/libdrm/include/drm/drm_mode.h;l=403">drm_mode.h</a>
-     */
-    public enum ConnectorType {
-        UNKNOWN(0),
-        VGA(1),
-        DISPLAY_PORT(10),
-        HDMI_A(11),
-        HDMI_B(12),
-        EDP(14),
-        VIRTUAL(15),
-        DSI(16),
-        DPI(17),
-        WRITEBACK(18);
+    public Monitor getMonitor() { return monitor; }
+    public int getAdditionalOverlayPlanes() { return additionalOverlayPlanes; }
+    public boolean isEnabledAtStart() { return enabledAtStart; }
 
-        private final int value;
-
-        ConnectorType(int value) {
-            this.value = value;
-        }
-
-        public int getValue() {
-            return value;
-        }
-
-        /**
-         * Converts a string representation to a ConnectorType.
-         *
-         * @param typeStr String representation of connector type
-         * @return The corresponding ConnectorType, or UNKNOWN if not recognized
-         */
-        public static ConnectorType fromString(String typeStr) {
-            if (typeStr == null) {
-                return UNKNOWN;
-            }
-
-            switch (typeStr.toUpperCase(java.util.Locale.ROOT)) {
-                case "DP":
-                    return DISPLAY_PORT;
-                case "HDMIA":
-                    return HDMI_A;
-                case "HDMIB":
-                    return HDMI_B;
-                case "EDP":
-                    return EDP;
-                case "VGA":
-                    return VGA;
-                case "DSI":
-                    return DSI;
-                case "DPI":
-                    return DPI;
-                case "VIRTUAL":
-                    return VIRTUAL;
-                case "WRITEBACK":
-                    return WRITEBACK;
-                default:
-                    return UNKNOWN;
-            }
-        }
+    public String buildScreenString() {
+      if (additionalOverlayPlanes > 0) {
+        return String.format("name=%s,planes=%d,enabled=%b",
+            monitor.name(), additionalOverlayPlanes, enabledAtStart);
+      } else {
+        return String.format("name=%s,enabled=%b",
+            monitor.name(), enabledAtStart);
+      }
     }
 
-    /**
-     * https://cs.android.com/android/platform/superproject/main/+/main:external/libdrm/xf86drmMode.h;l=190
-     */
-    private enum ConnectorStatus {
-        CONNECTED(1),
-        DISCONNECTED(2),
-        UNKNOWN(3);
-
-        private final int value;
-
-        ConnectorStatus(int value) {
-            this.value = value;
-        }
-
-        public int getValue() {
-            return value;
-        }
+    public static Builder builder() {
+      return new Builder();
     }
 
-    /**
-     * Plane types as defined in libdrm's xf86drmMode.h.
-     * @see <a
-     *     href="https://cs.android.com/android/platform/superproject/main/+/main:external/libdrm/xf86drmMode.h;l=225">xf86drmMode.h</a>
-     */
-    private enum PlaneType {
-        OVERLAY(0),
-        PRIMARY(1),
-        CURSOR(2);
+    public static class Builder {
+      private Monitor monitor = Monitor.HP_SPECTRE32_4K_DP;
+      private int additionalOverlayPlanes = 0;
+      private boolean enabledAtStart = true;
 
-        private final int value;
+      public Builder setMonitor(Monitor monitor) {
+        this.monitor = monitor;
+        return this;
+      }
 
-        PlaneType(int value) {
-            this.value = value;
-        }
+      public Builder setAdditionalOverlayPlanes(int planes) {
+        this.additionalOverlayPlanes = planes;
+        return this;
+      }
 
-        public int getValue() {
-            return value;
-        }
+      public Builder setEnabledAtStart(boolean enabled) {
+        this.enabledAtStart = enabled;
+        return this;
+      }
+
+      public VkmsConnectorSetup build() {
+        return new VkmsConnectorSetup(monitor, additionalOverlayPlanes, enabledAtStart);
+      }
+    }
+  }
+
+  private final ITestDevice device;
+  private boolean initialized = false;
+
+  private CfVkmsTester(ITestDevice device) {
+    this.device = device;
+  }
+
+  public static CfVkmsTester createWithConfig(ITestDevice device, List<VkmsConnectorSetup> configs) {
+    CfVkmsTester tester = new CfVkmsTester(device);
+    StringBuilder configStr = new StringBuilder();
+    for (int i = 0; i < configs.size(); i++) {
+        if (i > 0) configStr.append(" ");
+        configStr.append("--screen=").append(configs.get(i).buildScreenString());
     }
 
-    private enum PixelFormat {
-        NONE("-*"),
-        ALL("+*"),
-        AR24("+AR24"); // More formats can be added as needed.
-
-        private final String code;
-
-        private PixelFormat(String code) {
-            this.code = code;
-        }
-
-        public static String toStringFromSet(EnumSet<PixelFormat> formats) {
-            if (formats == null || formats.isEmpty()) {
-                return NONE.code;
-            }
-
-            if (formats.contains(ALL)) {
-                return ALL.code;
-            }
-
-            // Start by adding NONE to clear any prior formats.
-            StringBuilder sb = new StringBuilder(NONE.code);
-            for (PixelFormat format : formats) {
-                if (format == NONE) {
-                    continue;
-                }
-                sb.append(format.code);
-            }
-            return sb.toString();
-        }
+    if (tester.setup(configStr.toString())) {
+      tester.initialized = true;
+      return tester;
     }
+    return null;
+  }
 
-    /**
-     * Configuration for a VKMS connector using the builder pattern.
-     */
-    public static class VkmsConnectorSetup {
-        private ConnectorType type;
-        private boolean enabledAtStart;
-        private int additionalOverlayPlanes;
-        private CfVkmsEdidHelper.Monitor monitor;
-
-        public static Builder builder() {
-            return new Builder();
+  private boolean setup(String config) {
+    try {
+      String cmd =
+          String.format("vkms_controller %s %s", CMD_SETUP, config);
+      boolean success = false;
+      for (int i = 0; i < 3; i++) {
+        CommandResult result = device.executeShellV2Command(cmd);
+        if (result.getStatus() == CommandStatus.SUCCESS) {
+          success = true;
+          break;
         }
+        CLog.w("Try %d: Failed to setup VKMS via vkms_controller: %s", i + 1, result.getStderr());
+        Thread.sleep(2000);
+      }
 
-        public static class Builder {
-            private ConnectorType type = ConnectorType.DISPLAY_PORT;
-            private boolean enabledAtStart = true;
-            private int additionalOverlayPlanes = 0;
-            private CfVkmsEdidHelper.Monitor monitor = null;
+      if (!success) {
+        CLog.e("Failed to setup VKMS via vkms_controller after 3 retries");
+        return false;
+      }
 
-            /**
-             * Sets the connector type.
-             *
-             * @param type The connector type
-             */
-            public Builder setType(ConnectorType type) {
-                this.type = type;
-                return this;
-            }
-
-            /**
-             * Sets whether the connector is initially enabled.
-             *
-             * @param enabled True if the connector should be enabled at startup
-             */
-            public Builder setEnabledAtStart(boolean enabled) {
-                this.enabledAtStart = enabled;
-                return this;
-            }
-
-            /**
-             * Sets the number of additional overlay planes.
-             *
-             * @param count Number of additional overlay planes
-             */
-            public Builder setAdditionalOverlayPlanes(int count) {
-                if (count < 0) {
-                    throw new IllegalArgumentException("Overlay plane count must be non-negative");
-                }
-                this.additionalOverlayPlanes = count;
-                return this;
-            }
-
-            /**
-             * Sets the monitor (defines EDID).
-             *
-             * @param monitor The monitor to use its EDID for this connector
-             */
-            public Builder setMonitor(CfVkmsEdidHelper.Monitor monitor) {
-                this.monitor = monitor;
-                return this;
-            }
-
-            public VkmsConnectorSetup build() {
-                VkmsConnectorSetup setup = new VkmsConnectorSetup();
-                setup.type = this.type;
-                setup.enabledAtStart = this.enabledAtStart;
-                setup.additionalOverlayPlanes = this.additionalOverlayPlanes;
-                setup.monitor = this.monitor;
-                return setup;
-            }
-        }
-
-        // Private constructor - use builder
-        private VkmsConnectorSetup() {}
-
-        public ConnectorType getType() {
-            return type;
-        }
-
-        public boolean isEnabledAtStart() {
-            return enabledAtStart;
-        }
-
-        public int getAdditionalOverlayPlanes() {
-            return additionalOverlayPlanes;
-        }
-
-        public CfVkmsEdidHelper.Monitor getMonitor() {
-            return monitor;
-        }
+      return true;
+    } catch (Exception e) {
+      CLog.e("Exception during VKMS setup: %s", e.toString());
+      return false;
     }
+  }
 
-    private final ITestDevice device; // Used to execute shell commands
-    private int latestPlaneId = 0;
-    private boolean initialized = false;
-
-    /**
-     * Creates a VKMS configuration with a specified number of virtual displays,
-     * each with a default setup.
-     *
-     * @param device The test device to run commands on
-     * @param displaysCount The number of virtual displays to configure
-     * @return A new instance of CfVkmsTester, or null if creation failed
-     */
-    public static CfVkmsTester createWithGenericConnectors(ITestDevice device, int displaysCount) {
-        if (displaysCount < 0) {
-            CLog.e("Invalid number of displays: %d. At least one connector must be specified.",
-                displaysCount);
-            return null;
-        }
-
-        CfVkmsTester tester = new CfVkmsTester(device, displaysCount);
-
-        if (!tester.initialized) {
-            CLog.e("Failed to initialize CfVkmsTester with Generic Connectors");
-            return null;
-        }
-
-        return tester;
+  public void setConnectorStatus(int connectorIndex, boolean isConnected) {
+    if (!initialized) {
+      throw new RuntimeException("Tester is not initialized.");
     }
-
-    /**
-     * Creates a VKMS configuration based on a provided list of VkmsConnectorSetup.
-     *
-     * @param device The test device to run commands on
-     * @param config A list of VkmsConnectorSetup objects defining the displays
-     * @return A new instance of CfVkmsTester, or null if creation failed
-     */
-    public static CfVkmsTester createWithConfig(
-        ITestDevice device, List<VkmsConnectorSetup> config) {
-        if (config == null || config.isEmpty()) {
-            CLog.e("Empty configuration provided. At least one connector must be specified.");
-            return null;
-        }
-
-        CfVkmsTester tester = new CfVkmsTester(device, config.size(), config);
-
-        if (!tester.initialized) {
-            CLog.e("Failed to initialize CfVkmsTester with Config");
-            return null;
-        }
-
-        return tester;
+    try {
+      String cmd =
+          String.format(
+              "vkms_controller %s %d %s",
+              CMD_HOTPLUG, connectorIndex, isConnected ? "connected" : "disconnected");
+      CommandResult result = device.executeShellV2Command(cmd);
+      if (result.getStatus() != CommandStatus.SUCCESS) {
+        Assert.fail(
+            "Failed to hotplug connector " + connectorIndex + ": " + result.getStderr());
+      }
+    } catch (Exception e) {
+      Assert.fail("Exception during VKMS hotplug: " + e.toString());
     }
+  }
 
-    /**
-     * Private constructor to initialize VKMS configuration.
-     */
-    private CfVkmsTester(ITestDevice device, int displaysCount) {
-        this(device, displaysCount, null);
+  @Override
+  public void close() throws Exception {
+    tearDown();
+  }
+
+  public void tearDown() {
+    if (!initialized) {
+      return;
     }
+    try {
+      String cmd = String.format("vkms_controller %s", CMD_TEARDOWN);
+      device.executeShellV2Command(cmd);
 
-    /**
-     * Private constructor with explicit configuration.
-     */
-    private CfVkmsTester(
-        ITestDevice device, int displaysCount, List<VkmsConnectorSetup> explicitConfig) {
-        this.device = device;
-        boolean success = false;
+      initialized = false;
+    } catch (Exception e) {
+      CLog.e("Exception during VKMS teardown: %s", e.toString());
+    }
+  }
+
+  public void waitForDisplaysToBeOn(int minimumExpectedDisplays, long waitTimeoutMs)
+      throws Exception {
+    long startTime = System.currentTimeMillis();
+    int displayCount = 0;
+    while (displayCount < minimumExpectedDisplays
+        && System.currentTimeMillis() - startTime < waitTimeoutMs) {
+      String command = "dumpsys SurfaceFlinger --displays | grep -c '^Display '";
+      CommandResult result = device.executeShellV2Command(command);
+      if (result.getStatus() == CommandStatus.SUCCESS) {
         try {
-            success = toggleSystemUi(false) && configureVkmsAsDisplayDriver()
-                && setupDisplayConnectors(displaysCount, explicitConfig) && toggleVkms(true)
-                && toggleSystemUi(true);
-        } catch (Exception e) {
-            CLog.e("Failed to set up VKMS: %s", e.toString());
+          displayCount = Integer.parseInt(result.getStdout().trim());
+        } catch (NumberFormatException e) {
+          displayCount = 0;
         }
-
-        if (!success) {
-            CLog.e("Failed to set up VKMS");
-            try {
-                shutdownAndCleanUpVkms();
-            } catch (Exception e) {
-                CLog.e("Error during cleanup: %s", e.toString());
-            }
-            return;
-        }
-
-        initialized = true;
+      }
+      if (displayCount < minimumExpectedDisplays) {
+        Thread.sleep(POLL_INTERVAL_MS);
+      }
     }
-
-    public boolean toggleSystemUi(boolean enable) throws Exception {
-        String command =
-            enable ? "start vendor.hwcomposer-3 && start" : "stop && stop vendor.hwcomposer-3";
-        CommandResult result = executeCommand(command);
-        if (result.getStatus() != CommandStatus.SUCCESS) {
-            CLog.e("Failed to %s HWC3 service: %s", enable ? "start" : "stop", result.getStderr());
-            return false;
-        }
-
-        CLog.i("Successfully %s UI service", enable ? "started" : "stopped");
-        return true;
+    if (displayCount < minimumExpectedDisplays) {
+      throw new Exception(
+          "Displays were not detected in time. Expected at least "
+              + minimumExpectedDisplays
+              + ", found "
+              + displayCount);
     }
-
-    private boolean toggleVkms(boolean enable) throws Exception {
-        String path = VKMS_BASE_DIR + "/enabled";
-        String value = enable ? "1" : "0";
-        String command = "echo " + value + " > " + path;
-
-        CommandResult result = executeCommand(command);
-        if (result.getStatus() != CommandStatus.SUCCESS) {
-            CLog.e("Failed to toggle VKMS: %s", result.getStderr());
-            return false;
-        }
-
-        CLog.i("Successfully toggled VKMS to %s", enable ? "enabled" : "disabled");
-        return true;
-    }
-
-    private boolean configureVkmsAsDisplayDriver() throws Exception {
-        String command = "setprop vendor.hwc.drm.device /dev/dri/card1";
-        CommandResult result = executeCommand(command);
-
-        if (result.getStatus() != CommandStatus.SUCCESS) {
-            CLog.e("Failed to set vendor.hwc.drm.device property: %s", result.getStderr());
-            return false;
-        }
-
-        CLog.i("Successfully set vendor.hwc.drm.device property");
-
-        command = "mkdir " + VKMS_BASE_DIR;
-        result = executeCommand(command);
-
-        if (result.getStatus() != CommandStatus.SUCCESS) {
-            CLog.e("Failed to create VKMS directory: %s", result.getStderr());
-            return false;
-        }
-
-        CLog.i("Successfully created directory %s", VKMS_BASE_DIR);
-        return true;
-    }
-
-    private boolean setupDisplayConnectors(
-        int displaysCount, List<VkmsConnectorSetup> explicitConfig) throws Exception {
-        boolean isExplicitConfig = explicitConfig != null && !explicitConfig.isEmpty();
-        if (isExplicitConfig && displaysCount != explicitConfig.size()) {
-            CLog.e("Mismatch between requested displays count and explicit config size");
-            return false;
-        }
-
-        for (int i = 0; i < displaysCount; i++) {
-            createResource(DrmResource.CRTC, i);
-            createResource(DrmResource.ENCODER, i);
-            linkToCrtc(DrmResource.ENCODER, i, i);
-
-            createResource(DrmResource.CONNECTOR, i);
-
-            // Configure connector based on explicit config or defaults
-            VkmsConnectorSetup config = null;
-            if (isExplicitConfig) {
-                config = explicitConfig.get(i);
-                setConnectorStatus(i, config.isEnabledAtStart());
-                setConnectorType(i, config.getType());
-                if (config.getMonitor() != null) {
-                    setConnectorEdid(i, config.getMonitor());
-                }
-            } else {
-                setConnectorStatus(i, false); // Default to disconnected
-                setConnectorType(i, i == 0 ? ConnectorType.EDP : ConnectorType.DISPLAY_PORT);
-            }
-
-            linkConnectorToEncoder(i, i);
-
-            // Create planes for each connector
-            int additionalOverlays = isExplicitConfig ? config.getAdditionalOverlayPlanes() : 0;
-            setupPlanesForConnector(i, additionalOverlays);
-
-            CLog.i("Successfully set up display %d", i);
-        }
-
-        return true;
-    }
-
-    /**
-     * Creates a DRM resource directory.
-     *
-     * @param resource The type of resource to create
-     * @param index The index of the resource
-     * @return true if successful, false otherwise
-     * @throws Exception If an error occurs during directory creation
-     */
-    private boolean createResource(DrmResource resource, int index) throws Exception {
-        String resourceDir = VKMS_BASE_DIR + "/" + resource.getBasePath() + index;
-        String command = "mkdir " + resourceDir;
-
-        CommandResult result = executeCommand(command);
-        if (result.getStatus() != CommandStatus.SUCCESS) {
-            CLog.e("Failed to create directory %s: %s", resourceDir, result.getStderr());
-            return false;
-        }
-
-        CLog.i("Successfully created directory %s", resourceDir);
-        return true;
-    }
-
-    private void setupPlanesForConnector(int connectorIndex, int additionalOverlays)
-        throws Exception {
-        // Basic planes: cursor (0) and primary (1)
-        for (int j = 0; j < 2 + additionalOverlays; j++) {
-            createResource(DrmResource.PLANE, latestPlaneId);
-
-            // Set plane type
-            PlaneType type;
-            EnumSet<PixelFormat> formats;
-            switch (j) {
-                case 0:
-                    type = PlaneType.CURSOR;
-                    formats = EnumSet.of(PixelFormat.AR24);
-                    break;
-                case 1:
-                    type = PlaneType.PRIMARY;
-                    formats = EnumSet.of(PixelFormat.ALL);
-                    break;
-                default:
-                    type = PlaneType.OVERLAY;
-                    formats = EnumSet.of(PixelFormat.ALL);
-                    break;
-            }
-
-            setPlaneType(latestPlaneId, type);
-            setPlaneFormat(latestPlaneId, formats);
-            linkToCrtc(DrmResource.PLANE, latestPlaneId, connectorIndex);
-
-            latestPlaneId++;
-        }
-    }
-
-    private boolean setConnectorStatus(int index, boolean enable) throws Exception {
-        String connectorDir = VKMS_BASE_DIR + "/" + DrmResource.CONNECTOR.getBasePath() + index;
-        String statusPath = connectorDir + "/status";
-        ConnectorStatus status = enable ? ConnectorStatus.CONNECTED : ConnectorStatus.DISCONNECTED;
-        String command = "echo " + status.getValue() + " > " + statusPath;
-
-        CommandResult result = executeCommand(command);
-        if (result.getStatus() != CommandStatus.SUCCESS) {
-            CLog.e("Failed to set connector status: %s", result.getStderr());
-            return false;
-        }
-
-        CLog.i("Successfully set connector %d status to %s", index,
-            enable ? "connected" : "disconnected");
-        return true;
-    }
-
-    private boolean setConnectorType(int index, ConnectorType type) throws Exception {
-        String connectorDir = VKMS_BASE_DIR + "/" + DrmResource.CONNECTOR.getBasePath() + index;
-        String typePath = connectorDir + "/type";
-        String command = "echo " + type.getValue() + " > " + typePath;
-
-        CommandResult result = executeCommand(command);
-        if (result.getStatus() != CommandStatus.SUCCESS) {
-            CLog.e("Failed to set connector type: %s", result.getStderr());
-            return false;
-        }
-
-        CLog.i("Successfully set connector %d type to %d", index, type.getValue());
-        return true;
-    }
-
-    private boolean setConnectorEdid(int index, CfVkmsEdidHelper.Monitor monitor) throws Exception {
-        if (monitor == null) {
-            CLog.e("Monitor is null for connector %d", index);
-            return false;
-        }
-
-        String connectorDir = VKMS_BASE_DIR + "/" + DrmResource.CONNECTOR.getBasePath() + index;
-        String edidPath = connectorDir + "/edid";
-
-        // Get the formatted EDID data from the helper
-        String edidHexEscaped = CfVkmsEdidHelper.getEdidForPrintf(monitor);
-        if (edidHexEscaped == null || edidHexEscaped.isEmpty()) {
-            CLog.e("Failed to get formatted EDID data for connector %d", index);
-            return false;
-        }
-
-        // Create the command to write EDID data
-        String command = String.format("printf \"%s\" > %s", edidHexEscaped, edidPath);
-
-        // Execute the command
-        CommandResult result = executeCommand(command);
-        if (result.getStatus() != CommandStatus.SUCCESS) {
-            CLog.e("Failed to write EDID data: %s", result.getStderr());
-            return false;
-        }
-
-        CLog.i("Successfully wrote EDID data to connector %d", index);
-        return true;
-    }
-
-    private boolean setPlaneType(int index, PlaneType type) throws Exception {
-        String planeDir = VKMS_BASE_DIR + "/" + DrmResource.PLANE.getBasePath() + index;
-        String typePath = planeDir + "/type";
-        String command = "echo " + type.getValue() + " > " + typePath;
-
-        CommandResult result = executeCommand(command);
-        if (result.getStatus() != CommandStatus.SUCCESS) {
-            CLog.e("Failed to set plane type: %s", result.getStderr());
-            return false;
-        }
-
-        CLog.i("Successfully set plane %d type to %d", index, type.getValue());
-        return true;
-    }
-
-    private boolean setPlaneFormat(int index, EnumSet<PixelFormat> formats) throws Exception {
-        String planeDir = VKMS_BASE_DIR + "/" + DrmResource.PLANE.getBasePath() + index;
-        String formatPath = planeDir + "/supported_formats";
-        String command = "echo " + PixelFormat.toStringFromSet(formats) + " > " + formatPath;
-
-        CommandResult result = executeCommand(command);
-        if (result.getStatus() != CommandStatus.SUCCESS) {
-            CLog.e("Failed to set plane format: %s", result.getStderr());
-            return false;
-        }
-
-        CLog.i("Successfully set plane %d format", index);
-        return true;
-    }
-
-    private boolean linkToCrtc(DrmResource resource, int resourceIdx, int crtcIdx)
-        throws Exception {
-        String crtcName = DrmResource.CRTC.getBasePath() + crtcIdx;
-        String resourceDir = VKMS_BASE_DIR + "/" + resource.getBasePath() + resourceIdx;
-        String possibleCrtcPath = resourceDir + "/possible_crtcs";
-        String crtcDir = VKMS_BASE_DIR + "/" + crtcName;
-
-        String command = "ln -s " + crtcDir + " " + possibleCrtcPath;
-
-        CommandResult result = executeCommand(command);
-        if (result.getStatus() != CommandStatus.SUCCESS) {
-            String err = result.getStderr();
-            CLog.e("Failed to link to CRTC: %s", err);
-            return false;
-        }
-
-        CLog.i("Successfully linked %s to %s", possibleCrtcPath, crtcDir);
-        return true;
-    }
-
-    private boolean linkConnectorToEncoder(int connectorIdx, int encoderIdx) throws Exception {
-        String encoderName = DrmResource.ENCODER.getBasePath() + encoderIdx;
-        String connectorDir =
-            VKMS_BASE_DIR + "/" + DrmResource.CONNECTOR.getBasePath() + connectorIdx;
-        String possibleEncoderPath = connectorDir + "/possible_encoders";
-        String encoderDir = VKMS_BASE_DIR + "/" + encoderName;
-
-        String command = "ln -s " + encoderDir + " " + possibleEncoderPath;
-
-        CommandResult result = executeCommand(command);
-        if (result.getStatus() != CommandStatus.SUCCESS) {
-            CLog.e("Failed to link connector to encoder: %s", result.getStderr());
-            return false;
-        }
-
-        CLog.i("Successfully linked %s to %s", possibleEncoderPath, encoderDir);
-        return true;
-    }
-
-    private void shutdownAndCleanUpVkms() throws Exception {
-        toggleSystemUi(false);
-        toggleVkms(false);
-
-        // Remove all links first (possible_crtcs and possible_encoders)
-        device.executeShellCommand("rm -f " + VKMS_BASE_DIR + "/planes/*/possible_crtcs/*");
-        device.executeShellCommand("rm -f " + VKMS_BASE_DIR + "/encoders/*/possible_crtcs/*");
-        device.executeShellCommand("rm -f " + VKMS_BASE_DIR + "/connectors/*/possible_encoders/*");
-
-        // Remove resource directories in order
-        device.executeShellCommand("rmdir " + VKMS_BASE_DIR + "/planes/*");
-        device.executeShellCommand("rmdir " + VKMS_BASE_DIR + "/crtcs/*");
-        device.executeShellCommand("rmdir " + VKMS_BASE_DIR + "/encoders/*");
-        device.executeShellCommand("rmdir " + VKMS_BASE_DIR + "/connectors/*");
-
-        // Remove the base directory
-        device.executeShellCommand("rmdir " + VKMS_BASE_DIR);
-
-        CLog.i("VKMS cleanup completed");
-    }
-
-    private CommandResult executeCommand(String command) throws Exception {
-        CommandResult result = null;
-        long startTime = System.currentTimeMillis();
-        long maxDurationMs = 500;
-
-        while (System.currentTimeMillis() - startTime < maxDurationMs) {
-            result = device.executeShellV2Command(command);
-            if (result.getStatus() == CommandStatus.SUCCESS) {
-                return result;
-            }
-        }
-        CLog.w("Command '%s' failed after %dms", command, maxDurationMs);
-        return result;
-    }
-
-    /**
-     * Implements the close method required by Closeable interface.
-     * Cleans up VKMS resources when the tester is closed.
-     */
-    @Override
-    public void close() throws IOException {
-        try {
-            shutdownAndCleanUpVkms();
-        } catch (Exception e) {
-            throw new IOException("Failed to clean up VKMS: " + e.getMessage(), e);
-        }
-    }
+  }
 }

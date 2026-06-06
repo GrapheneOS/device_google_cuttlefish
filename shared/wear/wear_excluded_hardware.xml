@@ -14,6 +14,5 @@
      limitations under the License.
 -->
 <permissions>
-    <unavailable-feature name="android.hardware.usb.accessory" />
     <unavailable-feature name="android.hardware.usb.host" />
 </permissions>

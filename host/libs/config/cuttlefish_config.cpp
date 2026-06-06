@@ -29,7 +29,6 @@
 #include <time.h>
 
 #include <android-base/strings.h>
-#include <android-base/logging.h>
 #include <json/json.h>
 
 #include "common/libs/utils/environment.h"
@@ -48,18 +47,6 @@ const char* kInstances = "instances";
 const char* const kVhostUserVsockModeAuto = "auto";
 const char* const kVhostUserVsockModeTrue = "true";
 const char* const kVhostUserVsockModeFalse = "false";
-
-const char* const kGpuModeAuto = "auto";
-const char* const kGpuModeCustom = "custom";
-const char* const kGpuModeDrmVirgl = "drm_virgl";
-const char* const kGpuModeGfxstream = "gfxstream";
-const char* const kGpuModeGfxstreamGuestAngle = "gfxstream_guest_angle";
-const char* const kGpuModeGfxstreamGuestAngleHostSwiftShader =
-    "gfxstream_guest_angle_host_swiftshader";
-const char* const kGpuModeGfxstreamGuestAngleHostLavapipe =
-    "gfxstream_guest_angle_host_lavapipe";
-const char* const kGpuModeGuestSwiftshader = "guest_swiftshader";
-const char* const kGpuModeNone = "none";
 
 const char* const kGpuVhostUserModeAuto = "auto";
 const char* const kGpuVhostUserModeOn = "on";
@@ -256,37 +243,12 @@ bool CuttlefishConfig::enable_host_uwb() const {
   return (*dictionary_)[kEnableHostUwb].asBool();
 }
 
-static constexpr char kEnableHostUwbConnector[] = "enable_host_uwb_connector";
-void CuttlefishConfig::set_enable_host_uwb_connector(bool enable_host_uwb) {
-  (*dictionary_)[kEnableHostUwbConnector] = enable_host_uwb;
-}
-bool CuttlefishConfig::enable_host_uwb_connector() const {
-  return (*dictionary_)[kEnableHostUwbConnector].asBool();
-}
-
 static constexpr char kPicaUciPort[] = "pica_uci_port";
 int CuttlefishConfig::pica_uci_port() const {
   return (*dictionary_)[kPicaUciPort].asInt();
 }
 void CuttlefishConfig::set_pica_uci_port(int pica_uci_port) {
   (*dictionary_)[kPicaUciPort] = pica_uci_port;
-}
-
-static constexpr char kEnableHostBluetooth[] = "enable_host_bluetooth";
-void CuttlefishConfig::set_enable_host_bluetooth(bool enable_host_bluetooth) {
-  (*dictionary_)[kEnableHostBluetooth] = enable_host_bluetooth;
-}
-bool CuttlefishConfig::enable_host_bluetooth() const {
-  return (*dictionary_)[kEnableHostBluetooth].asBool();
-}
-
-static constexpr char kEnableHostBluetoothConnector[] =
-    "enable_host_bluetooth_connector";
-void CuttlefishConfig::set_enable_host_bluetooth_connector(bool enable_host_bluetooth) {
-  (*dictionary_)[kEnableHostBluetoothConnector] = enable_host_bluetooth;
-}
-bool CuttlefishConfig::enable_host_bluetooth_connector() const {
-  return (*dictionary_)[kEnableHostBluetoothConnector].asBool();
 }
 
 static constexpr char kEnableAutomotiveProxy[] = "enable_automotive_proxy";
@@ -296,14 +258,6 @@ void CuttlefishConfig::set_enable_automotive_proxy(
 }
 bool CuttlefishConfig::enable_automotive_proxy() const {
   return (*dictionary_)[kEnableAutomotiveProxy].asBool();
-}
-
-static constexpr char kVhalProxyServerPort[] = "vhal_proxy_server_port";
-void CuttlefishConfig::set_vhal_proxy_server_port(int port) {
-  (*dictionary_)[kVhalProxyServerPort] = port;
-}
-int CuttlefishConfig::vhal_proxy_server_port() const {
-  return (*dictionary_)[kVhalProxyServerPort].asInt();
 }
 
 static constexpr char kEnableHostNfc[] = "enable_host_nfc";

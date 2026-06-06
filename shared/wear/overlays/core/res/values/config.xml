@@ -62,7 +62,6 @@
   <integer name="config_longPressOnPowerBehavior">0</integer>
   <integer name="config_veryLongPressOnPowerBehavior">1</integer>
   <bool name="config_allowStartActivityForLongPressOnPowerInSetup">true</bool>
-  <bool name="config_enableNetworkLocationOverlay" translatable="false">false</bool>
   <bool name="config_allowAnimationsInLowPowerMode">true</bool>
   <bool name="config_enableAutoPowerModes">true</bool>
   <bool name="config_autoPowerModePreferWristTilt">true</bool>
@@ -134,5 +133,11 @@
   <!-- Disable mic and camera muting on Wear CF emulator due to feature missing. -->
   <bool name="config_supportsMicToggle">false</bool>
   <bool name="config_supportsCamToggle">false</bool>
+
+  <!--For App Interaction, this configuration lists package names grouped as "Device assistance".
+      Packages in this list share the same App Interaction history settings. In the UI, they are
+      presented as a single "Device assistance" item rather than individually. -->
+  <string-array name="config_appInteractionDeviceAssistancePackages" translatable="false">
+  </string-array>
 
 </resources>

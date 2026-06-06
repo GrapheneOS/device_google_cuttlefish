@@ -1,4 +1,9 @@
 {
+  "imports": [
+    {
+      "path": "packages/modules/Connectivity"
+    }
+  ],
   "postsubmit" : [
     {
       "name": "tombstone_transmit_tests"
@@ -9,10 +14,16 @@
   ],
   "presubmit": [
     {
+      "name": "vts_kernel_net_tests"
+    },
+    {
       "name": "vts_treble_vintf_framework_test"
     },
     {
       "name": "vts_treble_vintf_vendor_test"
+    },
+    {
+      "name": "dmabuf_procfs_test"
     },
     {
       "name": "hal_implementation_test"
@@ -21,10 +32,16 @@
       "name": "libbinder_ndk_unit_test"
     },
     {
+      "name": "netd_integration_test"
+    },
+    {
       "name": "vts_ibase_test"
     },
     {
       "name": "OverlayDeviceTests"
+    },
+    {
+      "name": "CtsDownloadManagerTestCases"
     },
     {
       "name": "CtsNativeVerifiedBootTestCases"
@@ -40,6 +57,15 @@
     },
     {
       "name": "CtsScopedStorageRedactUriTest"
+    },
+    {
+      "name": "CtsAppSearchTestCases"
+    },
+    {
+      "name": "NpuManagerPlatformTest"
+    },
+    {
+      "name": "VtsAidlUsbHostTest"
     }
   ],
   "auto-presubmit": [

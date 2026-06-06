@@ -39,6 +39,8 @@ cf_rtc_wakeup_alarmtimer(/devices/platform/rtc_cmos, 0, 1)
 #genfscon sysfs /devices/platform/GFSH0001:00/power_supply/battery/wakeup4 u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/virtual/mac80211_hwsim/hwsim0/net u:object_r:sysfs_net:s0
 genfscon sysfs /devices/virtual/mac80211_hwsim/hwsim1/net u:object_r:sysfs_net:s0
+genfscon sysfs /devices/pci0000:00/0000:00:01.1/virtio1/net u:object_r:sysfs_net:s0
+genfscon sysfs /devices/pci0000:00/0000:00:01.2/virtio2/net u:object_r:sysfs_net:s0
 
 # crosvm (arm64)
 cf_pci_gpu_device(/devices/platform/10000.pci/pci0000:00)
@@ -76,6 +78,8 @@ genfscon sysfs /devices/platform/rtc-test.2/rtc u:object_r:sysfs_rtc:s0
 genfscon sysfs /bus/iio/devices u:object_r:sysfs_iio_devices:s0
 cf_rtc_wakeup_alarmtimer(/devices/platform/rtc-test.1, 2, 0)
 genfscon sysfs /devices/platform/rtc-test.2/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/dummy_hcd.0 u:object_r:sysfs_usb:s0
+genfscon sysfs /devices/platform/vhci_hcd.0 u:object_r:sysfs_usb:s0
 dnl
 popdef(`cf_pci_gpu_device')dnl
 popdef(`cf_rtc_wakeup_alarmtimer')dnl

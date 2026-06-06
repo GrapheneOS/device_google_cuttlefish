@@ -27,6 +27,7 @@ import com.android.tradefed.testtype.DeviceJUnit4ClassRunner;
 import com.android.tradefed.testtype.junit4.BaseHostJUnit4Test;
 import com.android.tradefed.util.CommandResult;
 import com.android.tradefed.util.CommandStatus;
+import com.android.tradefed.util.RunUtil;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -78,40 +79,36 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
         // Setup the VKMS configuration for this test
         List<CfVkmsTester.VkmsConnectorSetup> connectorConfigs = new ArrayList<>();
         connectorConfigs.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                .setType(CfVkmsTester.ConnectorType.EDP)
-                .setMonitor(CfVkmsEdidHelper.EdpDisplay.REDRIX)
+                .setMonitor(CfVkmsTester.Monitor.REDRIX)
                 .setEnabledAtStart(true)
                 .build());
         connectorConfigs.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                .setType(CfVkmsTester.ConnectorType.DISPLAY_PORT)
-                .setEnabledAtStart(true)
+                .setMonitor(CfVkmsTester.Monitor.HP_SPECTRE32_4K_DP)
                 .setAdditionalOverlayPlanes(1)
-                .setMonitor(CfVkmsEdidHelper.DpMonitor.HP_SPECTRE32_4K_DP)
+                .setEnabledAtStart(true)
                 .build());
         connectorConfigs.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                .setType(CfVkmsTester.ConnectorType.HDMI_A)
-                .setEnabledAtStart(true)
+                .setMonitor(CfVkmsTester.Monitor.ACI_9155_ASUS_VH238_HDMI)
                 .setAdditionalOverlayPlanes(2)
-                .setMonitor(CfVkmsEdidHelper.HdmiMonitor.ACI_9155_ASUS_VH238_HDMI)
+                .setEnabledAtStart(true)
                 .build());
         connectorConfigs.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                .setType(CfVkmsTester.ConnectorType.HDMI_A)
-                .setEnabledAtStart(true)
+                .setMonitor(CfVkmsTester.Monitor.HWP_12447_HP_Z24i_HDMI)
                 .setAdditionalOverlayPlanes(3)
-                .setMonitor(CfVkmsEdidHelper.HdmiMonitor.HWP_12447_HP_Z24i_HDMI)
+                .setEnabledAtStart(true)
                 .build());
         connectorConfigs.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                .setType(CfVkmsTester.ConnectorType.DISPLAY_PORT)
-                .setEnabledAtStart(true)
+                .setMonitor(CfVkmsTester.Monitor.DEL_61463_DELL_U2410_DP)
                 .setAdditionalOverlayPlanes(4)
-                .setMonitor(CfVkmsEdidHelper.DpMonitor.DEL_61463_DELL_U2410_DP)
+                .setEnabledAtStart(true)
                 .build());
 
         // Initialize VKMS with our configuration
         mVkmsTester = CfVkmsTester.createWithConfig(getDevice(), connectorConfigs);
         assertNotNull("Failed to initialize VKMS tester", mVkmsTester);
 
-        waitForUiToBeOn(connectorConfigs.size());
+        mVkmsTester.waitForDisplaysToBeOn(
+            connectorConfigs.size(), CfVkmsTester.DISPLAY_BRINGUP_TIMEOUT_MS);
         String command = "dumpsys SurfaceFlinger --display-id";
         CommandResult result = getDevice().executeShellV2Command(command);
         assertEquals(
@@ -133,11 +130,21 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
      * Test to verify that the same monitor maintains the same display ID across different
      * configurations. This ensures that the display ID is determined by the monitor's EDID
      * rather than by connection order or port number.
+     *
+     * Note: Android currently requires that the primary display is marked as internal,
+     * otherwise SurfaceFlinger will crash. This is a requirement for all Hardware
+     * Abstraction Layer (HAL) implementations, which means that the first
+     * connected display will always report itself as internal (regardless of
+     * its true type).
+     * See:
+     * https://source.android.com/docs/core/display/multi_display/displays#more_displays
+     *
+     * Because EDID-based IDs are only enabled on external displays, we must
+     * test this case in any display position other than first.
      */
     @Test
     public void testDisplayIdConsistencyAtDifferentPorts() throws Exception {
         // We'll use the HP Spectre 32 as our reference monitor to track across configurations
-        CfVkmsEdidHelper.Monitor referenceMonitor = CfVkmsEdidHelper.DpMonitor.HP_SPECTRE32_4K_DP;
         String referenceDisplayName = "HP Spectre 32";
 
         // Map to store the display ID for each configuration
@@ -146,12 +153,15 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
         // Test multiple configurations
         String configName = "unknown";
         try {
-            // First configuration: Just the reference monitor
-            configName = "single_display";
+            // First configuration: Reference monitor in second position.
+            configName = "second_position";
             List<CfVkmsTester.VkmsConnectorSetup> config = new ArrayList<>();
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.DISPLAY_PORT)
-                    .setMonitor(referenceMonitor)
+                    .setMonitor(CfVkmsTester.Monitor.REDRIX)
+                    .setEnabledAtStart(true)
+                    .build());
+            config.add(CfVkmsTester.VkmsConnectorSetup.builder()
+                    .setMonitor(CfVkmsTester.Monitor.HP_SPECTRE32_4K_DP)
                     .setEnabledAtStart(true)
                     .build());
 
@@ -159,56 +169,39 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
                 testConfigurationAndGetDisplayId(config, referenceDisplayName, configName);
             displayIdsByConfig.put(configName, displayId);
 
-            // Second configuration: Reference monitor in second position
-            configName = "second_position";
+            // Second configuration: Reference monitor with different connector type in second
+            // position
+            configName = "second_position+different_connector";
             config = new ArrayList<>();
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.EDP)
-                    .setMonitor(CfVkmsEdidHelper.EdpDisplay.REDRIX)
+                    .setMonitor(CfVkmsTester.Monitor.REDRIX)
                     .setEnabledAtStart(true)
                     .build());
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.DISPLAY_PORT)
-                    .setMonitor(referenceMonitor)
+                    .setMonitor(CfVkmsTester.Monitor.HP_SPECTRE32_4K_DP)
                     .setEnabledAtStart(true)
                     .build());
 
             displayId = testConfigurationAndGetDisplayId(config, referenceDisplayName, configName);
             displayIdsByConfig.put(configName, displayId);
 
-            // Third configuration: Reference monitor with different connector type
-            configName = "different_connector";
-            config = new ArrayList<>();
-            config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.HDMI_A)
-                    .setMonitor(referenceMonitor)
-                    .setEnabledAtStart(true)
-                    .build());
-
-            displayId = testConfigurationAndGetDisplayId(config, referenceDisplayName, configName);
-            displayIdsByConfig.put(configName, displayId);
-
-            // Fourth configuration: Many displays including reference
+            // Third configuration: Many displays including reference
             configName = "many_displays";
             config = new ArrayList<>();
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.EDP)
-                    .setMonitor(CfVkmsEdidHelper.EdpDisplay.REDRIX)
+                    .setMonitor(CfVkmsTester.Monitor.REDRIX)
                     .setEnabledAtStart(true)
                     .build());
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.HDMI_A)
-                    .setMonitor(CfVkmsEdidHelper.HdmiMonitor.ACI_9155_ASUS_VH238_HDMI)
+                    .setMonitor(CfVkmsTester.Monitor.ACI_9155_ASUS_VH238_HDMI)
                     .setEnabledAtStart(true)
                     .build());
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.DISPLAY_PORT)
-                    .setMonitor(referenceMonitor)
+                    .setMonitor(CfVkmsTester.Monitor.HP_SPECTRE32_4K_DP)
                     .setEnabledAtStart(true)
                     .build());
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.HDMI_A)
-                    .setMonitor(CfVkmsEdidHelper.HdmiMonitor.HWP_12447_HP_Z24i_HDMI)
+                    .setMonitor(CfVkmsTester.Monitor.HWP_12447_HP_Z24i_HDMI)
                     .setEnabledAtStart(true)
                     .build());
 
@@ -240,31 +233,33 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
     @Test
     public void testIdenticalMonitorsGetUniqueIds() throws Exception {
         // Use the HP Spectre 32 monitor for our test
-        CfVkmsEdidHelper.Monitor referenceMonitor = CfVkmsEdidHelper.DpMonitor.HP_SPECTRE32_4K_DP;
         String referenceDisplayName = "HP Spectre 32";
 
         // Create a configuration with multiple identical monitors
         List<CfVkmsTester.VkmsConnectorSetup> collisionConfig = new ArrayList<>();
 
+        // Add an internal panel
+        collisionConfig.add(CfVkmsTester.VkmsConnectorSetup.builder()
+                .setMonitor(CfVkmsTester.Monitor.REDRIX)
+                .setEnabledAtStart(true)
+                .build());
+
         // Add three identical monitors on different ports
         // First on DisplayPort
         collisionConfig.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                .setType(CfVkmsTester.ConnectorType.DISPLAY_PORT)
-                .setMonitor(referenceMonitor)
+                .setMonitor(CfVkmsTester.Monitor.HP_SPECTRE32_4K_DP)
                 .setEnabledAtStart(true)
                 .build());
 
         // Second on HDMI-A
         collisionConfig.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                .setType(CfVkmsTester.ConnectorType.HDMI_A)
-                .setMonitor(referenceMonitor)
+                .setMonitor(CfVkmsTester.Monitor.HP_SPECTRE32_4K_DP)
                 .setEnabledAtStart(true)
                 .build());
 
-        // Third on HDMI-B
+        // Third on a different DisplayPort
         collisionConfig.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                .setType(CfVkmsTester.ConnectorType.HDMI_B)
-                .setMonitor(referenceMonitor)
+                .setMonitor(CfVkmsTester.Monitor.HP_SPECTRE32_4K_DP)
                 .setEnabledAtStart(true)
                 .build());
 
@@ -272,7 +267,8 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
         try {
             mVkmsTester = CfVkmsTester.createWithConfig(getDevice(), collisionConfig);
             assertNotNull("Failed to initialize VKMS for collision test", mVkmsTester);
-            waitForUiToBeOn(collisionConfig.size());
+            mVkmsTester.waitForDisplaysToBeOn(
+                collisionConfig.size(), CfVkmsTester.DISPLAY_BRINGUP_TIMEOUT_MS);
 
             // Get all displays with the reference name
             List<String> identicalDisplayIds = getDisplayIdsForName(referenceDisplayName);
@@ -307,7 +303,6 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
     @Test
     public void testDisplayIdConsistencyAtSamePort() throws Exception {
         // We'll use the HP Spectre 32 as our reference monitor to track across configurations
-        CfVkmsEdidHelper.Monitor referenceMonitor = CfVkmsEdidHelper.DpMonitor.HP_SPECTRE32_4K_DP;
         String referenceDisplayName = "HP Spectre 32";
 
         // The constant port position for our reference monitor (index 1, which is the second
@@ -326,15 +321,13 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
 
             // First display (port 0)
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.EDP)
-                    .setMonitor(CfVkmsEdidHelper.EdpDisplay.REDRIX)
+                    .setMonitor(CfVkmsTester.Monitor.REDRIX)
                     .setEnabledAtStart(true)
                     .build());
 
             // Reference display at port 1
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.DISPLAY_PORT)
-                    .setMonitor(referenceMonitor)
+                    .setMonitor(CfVkmsTester.Monitor.HP_SPECTRE32_4K_DP)
                     .setEnabledAtStart(true)
                     .build());
 
@@ -348,22 +341,19 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
 
             // First display (port 0)
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.DISPLAY_PORT)
-                    .setMonitor(CfVkmsEdidHelper.DpMonitor.DEL_61463_DELL_U2410_DP)
+                    .setMonitor(CfVkmsTester.Monitor.DEL_61463_DELL_U2410_DP)
                     .setEnabledAtStart(true)
                     .build());
 
             // Reference display at port 1
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.DISPLAY_PORT) // Same type
-                    .setMonitor(referenceMonitor)
+                    .setMonitor(CfVkmsTester.Monitor.HP_SPECTRE32_4K_DP)
                     .setEnabledAtStart(true)
                     .build());
 
             // Third display (port 2)
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.HDMI_A)
-                    .setMonitor(CfVkmsEdidHelper.HdmiMonitor.ACI_9155_ASUS_VH238_HDMI)
+                    .setMonitor(CfVkmsTester.Monitor.ACI_9155_ASUS_VH238_HDMI)
                     .setEnabledAtStart(true)
                     .build());
 
@@ -378,29 +368,25 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
 
             // First display (port 0)
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.HDMI_A)
-                    .setMonitor(CfVkmsEdidHelper.HdmiMonitor.HWP_12447_HP_Z24i_HDMI)
+                    .setMonitor(CfVkmsTester.Monitor.HWP_12447_HP_Z24i_HDMI)
                     .setEnabledAtStart(true)
                     .build());
 
             // Reference display at port 1 (different connector type from previous configs)
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.HDMI_A) // Different connector type
-                    .setMonitor(referenceMonitor)
+                    .setMonitor(CfVkmsTester.Monitor.HP_SPECTRE32_4K_DP)
                     .setEnabledAtStart(true)
                     .build());
 
             // Third display (port 2)
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.DISPLAY_PORT)
-                    .setMonitor(CfVkmsEdidHelper.DpMonitor.ACI_9713_ASUS_VE258_DP)
+                    .setMonitor(CfVkmsTester.Monitor.ACI_9713_ASUS_VE258_DP)
                     .setEnabledAtStart(true)
                     .build());
 
             // Fourth display (port 3)
             config.add(CfVkmsTester.VkmsConnectorSetup.builder()
-                    .setType(CfVkmsTester.ConnectorType.EDP)
-                    .setMonitor(CfVkmsEdidHelper.EdpDisplay.REDRIX)
+                    .setMonitor(CfVkmsTester.Monitor.REDRIX)
                     .setEnabledAtStart(true)
                     .build());
 
@@ -447,7 +433,7 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
         // This pattern matches the display ID line format
         Pattern pattern =
             Pattern.compile("Display (\\d+|\\w+) \\(HWC display (\\d+)\\): (?:port=(\\d+) "
-                    + "pnpId=(\\w+) displayName=\"([^\"]+)\"|.*)",
+                    + "pnpId=(\\w+).*displayName=\"([^\"]*)\"|.*)",
                 Pattern.MULTILINE);
 
         Matcher matcher = pattern.matcher(output);
@@ -488,7 +474,7 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
         try {
             tester = CfVkmsTester.createWithConfig(getDevice(), config);
             assertNotNull("Failed to initialize VKMS configuration: " + configName, tester);
-            waitForUiToBeOn(config.size());
+            tester.waitForDisplaysToBeOn(config.size(), CfVkmsTester.DISPLAY_BRINGUP_TIMEOUT_MS);
             // Get the display ID for our reference monitor
             String displayId = getDisplayIdForName(displayName);
             assertNotNull(
@@ -509,22 +495,25 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
      * @throws Exception If there's an error executing the command
      */
     private String getDisplayIdForName(String displayName) throws Exception {
-        // Run the command to get display IDs
-        String command = "dumpsys SurfaceFlinger --display-id";
-        CommandResult result = getDevice().executeShellV2Command(command);
-        if (result.getStatus() != CommandStatus.SUCCESS) {
-            CLog.e("Failed to execute dumpsys command: %s", result.getStderr());
-            return null;
-        }
-
-        // Parse the output
-        List<DisplayInfo> displays = parseDisplayInfo(result.getStdout());
-
-        // Find the display with the matching name
-        for (DisplayInfo info : displays) {
-            if (info.displayName != null && info.displayName.contains(displayName)) {
-                return info.id;
+        // Run the command to get display IDs with retries as EDID parsing can take time
+        for (int i = 0; i < 10; i++) {
+            String command = "dumpsys SurfaceFlinger --display-id";
+            CommandResult result = getDevice().executeShellV2Command(command);
+            if (result.getStatus() != CommandStatus.SUCCESS) {
+                CLog.e("Failed to execute dumpsys command: %s", result.getStderr());
+                continue;
             }
+
+            // Parse the output
+            List<DisplayInfo> displays = parseDisplayInfo(result.getStdout());
+
+            // Find the display with the matching name
+            for (DisplayInfo info : displays) {
+                if (info.displayName != null && info.displayName.contains(displayName)) {
+                    return info.id;
+                }
+            }
+            RunUtil.getDefault().sleep(1000);
         }
 
         return null;
@@ -538,27 +527,33 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
      * @throws Exception If there's an error executing the command
      */
     private List<String> getDisplayIdsForName(String displayName) throws Exception {
-        List<String> displayIds = new ArrayList<>();
-
-        // Run the command to get display IDs
-        String command = "dumpsys SurfaceFlinger --display-id";
-        CommandResult result = getDevice().executeShellV2Command(command);
-        if (result.getStatus() != CommandStatus.SUCCESS) {
-            CLog.e("Failed to execute dumpsys command: %s", result.getStderr());
-            return displayIds;
-        }
-
-        // Parse the output
-        List<DisplayInfo> displays = parseDisplayInfo(result.getStdout());
-
-        // Find all displays with the matching name
-        for (DisplayInfo info : displays) {
-            if (info.displayName != null && info.displayName.contains(displayName)) {
-                displayIds.add(info.id);
+        // Run the command to get display IDs with retries as EDID parsing can take time
+        for (int i = 0; i < 10; i++) {
+            List<String> displayIds = new ArrayList<>();
+            String command = "dumpsys SurfaceFlinger --display-id";
+            CommandResult result = getDevice().executeShellV2Command(command);
+            if (result.getStatus() != CommandStatus.SUCCESS) {
+                CLog.e("Failed to execute dumpsys command: %s", result.getStderr());
+                continue;
             }
+
+            // Parse the output
+            List<DisplayInfo> displays = parseDisplayInfo(result.getStdout());
+
+            // Find all displays with the matching name
+            for (DisplayInfo info : displays) {
+                if (info.displayName != null && info.displayName.contains(displayName)) {
+                    displayIds.add(info.id);
+                }
+            }
+
+            if (!displayIds.isEmpty()) {
+                return displayIds;
+            }
+            RunUtil.getDefault().sleep(1000);
         }
 
-        return displayIds;
+        return new ArrayList<>();
     }
 
     /**
@@ -581,7 +576,7 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
         try {
             tester = CfVkmsTester.createWithConfig(getDevice(), config);
             assertNotNull("Failed to initialize VKMS configuration: " + configName, tester);
-            waitForUiToBeOn(config.size());
+            tester.waitForDisplaysToBeOn(config.size(), CfVkmsTester.DISPLAY_BRINGUP_TIMEOUT_MS);
 
             // Run the command to get display IDs
             String command = "dumpsys SurfaceFlinger --display-id";
@@ -619,25 +614,6 @@ public class CfVkmsDisplaysTest extends BaseHostJUnit4Test {
             if (tester != null) {
                 tester.close();
             }
-        }
-    }
-
-    /**
-     * Helper method to wait for displays to turn on by periodically checking SurfaceFlinger.
-     *
-     * @param minimumExpectedDisplays The minimum number of displays expected to be detected
-     * @throws Exception If an error occurs while executing shell commands
-     */
-    private void waitForUiToBeOn(int minimumExpectedDisplays) throws Exception {
-        long startTime = System.currentTimeMillis();
-        List<DisplayInfo> displays = new ArrayList<>();
-        while (displays.size() < minimumExpectedDisplays
-            && System.currentTimeMillis() - startTime < 500) {
-            String command = "dumpsys SurfaceFlinger --display-id";
-            CommandResult result = getDevice().executeShellV2Command(command);
-            assertEquals(
-                "Failed to execute dumpsys command", CommandStatus.SUCCESS, result.getStatus());
-            displays = parseDisplayInfo(result.getStdout());
         }
     }
 }

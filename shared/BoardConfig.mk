@@ -21,20 +21,23 @@
 # Some targets still require 32 bit, and 6.6 kernels don't support
 # 32 bit devices
 
+
+DEFAULT_TARGET_KERNEL_USE := 6.18
+
 ifneq (,$(findstring cf_gwear_arm,$(PRODUCT_NAME)))
 TARGET_KERNEL_USE ?= 6.6
 else ifeq (true,$(CLOCKWORK_EMULATOR_PRODUCT))
 TARGET_KERNEL_USE ?= 6.1
 else ifneq (,$(findstring x86_tv,$(PRODUCT_NAME)))
 TARGET_KERNEL_USE ?= 6.1
-else ifneq (,$(findstring cf_x86_64_desktop,$(PRODUCT_NAME)))
+else ifneq (,$(filter cf_x86_64_desktop,$(PRODUCT_NAME)))
 TARGET_KERNEL_USE ?= $(RELEASE_KERNEL_CUTTLEFISH_X86_64_VERSION)
 TARGET_KERNEL_DIR ?= $(RELEASE_KERNEL_CUTTLEFISH_X86_64_DIR)
-else ifneq (,$(findstring cf_arm64_desktop,$(PRODUCT_NAME)))
+else ifneq (,$(filter cf_arm64_desktop,$(PRODUCT_NAME)))
 TARGET_KERNEL_USE ?= $(RELEASE_KERNEL_CUTTLEFISH_ARM64_VERSION)
 TARGET_KERNEL_DIR ?= $(RELEASE_KERNEL_CUTTLEFISH_ARM64_DIR)
 else
-TARGET_KERNEL_USE ?= 6.12
+TARGET_KERNEL_USE ?= $(DEFAULT_TARGET_KERNEL_USE)
 endif
 
 TARGET_KERNEL_ARCH ?= $(TARGET_ARCH)
@@ -70,11 +73,14 @@ ifneq (,$(RELEASE_KERNEL_CUTTLEFISH_X86_64_VERSION))
 BOARD_KERNEL_VERSION := $(word 1,$(subst vermagic=,,$(shell grep -E -h -ao -m 1 'vermagic=.*' $(KERNEL_MODULES_PATH)/nd_virtio.ko)))
 endif
 
-ifneq (,$(findstring auto, $(PRODUCT_NAME)))
+# Hibernation swap image configuration.
+# This is now handled as a build target in PRODUCT_PACKAGES.
+ENABLE_HIBERNATION_SWAP ?= false
+
+ifeq ($(ENABLE_HIBERNATION_SWAP), true)
 HIB_SWAP_IMAGE_SIZE_GB ?= 4
-ifeq ("$(wildcard $(PRODUCT_OUT)/hibernation_swap.img)", "")
-$(shell dd if=/dev/zero of=$(PRODUCT_OUT)/hibernation_swap.img bs=1K count=$(HIB_SWAP_IMAGE_SIZE_GB)M)
-endif
+$(PRODUCT_OUT)/hibernation_swap.img:
+	truncate -s $(HIB_SWAP_IMAGE_SIZE_GB)G $@
 endif
 
 # The list of modules strictly/only required either to reach second stage
@@ -120,7 +126,7 @@ BOARD_VENDOR_RAMDISK_KERNEL_MODULES += $(SYSTEM_VIRTIO_PREBUILTS_PATH)/virtio_co
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES += $(SYSTEM_VIRTIO_PREBUILTS_PATH)/virtio_pci.ko
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES += $(SYSTEM_VIRTIO_PREBUILTS_PATH)/vmw_vsock_virtio_transport.ko
 
-ifneq (,$(findstring auto, $(PRODUCT_NAME)))
+ifneq (,$(findstring auto, $(PRODUCT_NAME))$(findstring sdv, $(PRODUCT_NAME)))
 # Support arm64 Cuttlefish on-device deployment
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES += $(wildcard $(KERNEL_MODULES_PATH)/virtio_mmio.ko)
 endif
@@ -366,10 +372,10 @@ TARGET_RECOVERY_PIXEL_FORMAT := ABGR_8888
 TARGET_RECOVERY_UI_LIB := librecovery_ui_cuttlefish
 TARGET_RECOVERY_FSTAB_GENRULE := gen_fstab_cf_f2fs_cts
 
-BOARD_SUPER_PARTITION_SIZE := 7516192768  # 7GiB
+BOARD_SUPER_PARTITION_SIZE := 8589934592  # 8GiB
 BOARD_SUPER_PARTITION_GROUPS := google_system_dynamic_partitions google_vendor_dynamic_partitions
 BOARD_GOOGLE_SYSTEM_DYNAMIC_PARTITIONS_PARTITION_LIST := product system system_ext system_dlkm
-BOARD_GOOGLE_SYSTEM_DYNAMIC_PARTITIONS_SIZE := 5771362304  # 5.375GiB
+BOARD_GOOGLE_SYSTEM_DYNAMIC_PARTITIONS_SIZE := 6845104128  # 6.375GiB
 BOARD_GOOGLE_VENDOR_DYNAMIC_PARTITIONS_PARTITION_LIST := odm vendor vendor_dlkm odm_dlkm
 # 1404MiB, reserve 4MiB for dynamic partition metadata
 BOARD_GOOGLE_VENDOR_DYNAMIC_PARTITIONS_SIZE := 1472200704
@@ -405,7 +411,8 @@ BOARD_KERNEL_CMDLINE += binder.impl=rust
 BOARD_KERNEL_CMDLINE += cma=0
 
 # Default firmware load path
-BOARD_KERNEL_CMDLINE += firmware_class.path=/vendor/etc/
+# TODO(b/294888357) this can be removed once we remove mac80211 from first stage init.
+BOARD_KERNEL_CMDLINE += firmware_class.path=/first_stage_ramdisk/system/etc/firmware/
 
 # Needed to boot Android
 BOARD_KERNEL_CMDLINE += loop.max_part=7
@@ -419,9 +426,6 @@ BOARD_BOOTCONFIG += androidboot.hardware=cutf_cvm
 # Reduce slab size usage from virtio vsock to reduce slab fragmentation
 BOARD_BOOTCONFIG += \
     kernel.vmw_vsock_virtio_transport_common.virtio_transport_max_vsock_pkt_buf_size=16384
-
-BOARD_BOOTCONFIG += \
-    androidboot.vendor.apex.com.google.emulated.camera.provider.hal=com.google.emulated.camera.provider.hal \
 
 BOARD_INCLUDE_DTB_IN_BOOTIMG := true
 ifndef BOARD_BOOT_HEADER_VERSION
@@ -495,3 +499,13 @@ endif
 ifneq ($(PRODUCT_BUILD_VBMETA_IMAGE), false)
 AB_OTA_PARTITIONS += vbmeta
 endif
+
+BOARD_CUSTOMIMAGES_PARTITION_LIST += cuttlefish_example_custom
+
+ifeq ($(CLANG_COVERAGE),true)
+  VARIANT_DIR = android_common_cov
+else
+  VARIANT_DIR = android_common
+endif
+
+BOARD_CUTTLEFISH_EXAMPLE_CUSTOM_IMAGE_LIST := $(OUT_DIR)/soong/.intermediates/device/google/cuttlefish/custom_partition/cuttlefish_example_custom/$(VARIANT_DIR)/cuttlefish_example_custom.img

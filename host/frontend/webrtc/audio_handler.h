@@ -16,47 +16,63 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
-#include "host/frontend/webrtc/libdevice/audio_sink.h"
+#include "host/frontend/webrtc/audio_mixer.h"
+#include "host/frontend/webrtc/audio_settings.h"
 #include "host/frontend/webrtc/libcommon/audio_source.h"
+#include "host/frontend/webrtc/libdevice/audio_sink.h"
 #include "host/libs/audio_connector/server.h"
 
 namespace cuttlefish {
-class AudioHandler : public AudioServerExecutor {
-  // TODO(jemoreira): This can probably be avoided if playback goes through the
-  // audio device instead.
-  struct HoldingBuffer {
-    std::vector<uint8_t> buffer;
-    size_t count;
 
-    void Reset(size_t size);
-    size_t Add(const volatile uint8_t* data, size_t max_len);
-    size_t Take(uint8_t* dst, size_t len);
-    bool empty() const;
-    bool full() const;
-    size_t freeCapacity() const;
-    uint8_t* data();
-    uint8_t* end();
-  };
+class AudioHandler : public AudioServerExecutor {
   struct StreamDesc {
     std::mutex mtx;
-    int bits_per_sample = -1;
-    int sample_rate = -1;
-    int channels = -1;
+    std::vector<uint8_t> holding_buffer;
+    uint32_t sample_rate = 0;
+    uint8_t bits_per_sample = 0;
+    uint8_t channels = 0;
     bool active = false;
-    HoldingBuffer buffer;
+
+    // Controls
+    struct Volume {
+      uint32_t min = 0;
+      uint32_t max = 1;
+      uint32_t current = max;
+
+      float GetCurrentVolumeLevel() {
+        return static_cast<float>(current - min) /
+               static_cast<float>(max - min);
+      };
+    };
+    Volume volume;
+    bool muted = false;
+  };
+
+  struct ControlDesc {
+    enum class Type {
+      Mute,
+      Volume,
+    };
+
+    Type type = Type::Mute;
+    size_t stream_id = 0;
   };
 
  public:
-  AudioHandler(
-      std::unique_ptr<AudioServer> audio_server,
-      std::vector<std::shared_ptr<webrtc_streaming::AudioSink>> audio_sinks,
-      std::shared_ptr<webrtc_streaming::AudioSource> audio_source);
-  ~AudioHandler() override = default;
+  AudioHandler(std::unique_ptr<AudioServer> audio_server,
+               std::shared_ptr<webrtc_streaming::AudioSink> audio_sink,
+               std::shared_ptr<webrtc_streaming::AudioSource> audio_source,
+               const std::vector<AudioStreamSettings>& stream_settings,
+               const AudioMixerSettings& mixer_settings);
+  ~AudioHandler() override;
 
   void Start();
 
@@ -69,6 +85,8 @@ class AudioHandler : public AudioServerExecutor {
   void StopStream(StreamControlCommand& cmd) override;
   void ChmapsInfo(ChmapInfoCommand& cmd) override;
   void JacksInfo(JackInfoCommand& cmd) override;
+  void ControlsInfo(ControlInfoCommand& cmd) override;
+  void OnControlCommand(ControlCommand& cmd) override;
 
   void OnPlaybackBuffer(TxBuffer buffer) override;
   void OnCaptureBuffer(RxBuffer buffer) override;
@@ -77,11 +95,17 @@ class AudioHandler : public AudioServerExecutor {
   [[noreturn]] void Loop();
   bool IsCapture(uint32_t stream_id) const;
 
-  std::vector<std::shared_ptr<webrtc_streaming::AudioSink>> audio_sinks_;
+  AudioStatus HandleControlMute(ControlCommand& cmd);
+  AudioStatus HandleControlVolume(ControlCommand& cmd);
+
   std::unique_ptr<AudioServer> audio_server_;
   std::thread server_thread_;
-  std::vector<StreamDesc> stream_descs_ = {};
   std::shared_ptr<webrtc_streaming::AudioSource> audio_source_;
   std::vector<virtio_snd_pcm_info> streams_;
+  std::vector<StreamDesc> stream_descs_ = {};
+  std::vector<virtio_snd_chmap_info> chmaps_;
+  std::vector<virtio_snd_ctl_info> controls_;
+  std::vector<ControlDesc> controls_to_streams_map_;
+  std::unique_ptr<AudioMixer> audio_mixer_;
 };
 }  // namespace cuttlefish

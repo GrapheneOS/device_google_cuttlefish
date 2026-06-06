@@ -282,7 +282,7 @@ Result<void> RecursivelyRemoveDirectory(const std::string& path) {
     return 0;
   };
 
-  if (nftw(path.c_str(), callback, 128, FTW_DEPTH | FTW_MOUNT | FTW_PHYS) < 0) {
+  if (nftw(path.c_str(), callback, 128, FTW_DEPTH | FTW_PHYS) < 0) {
     return CF_ERRNO("Failed to remove directory \""
                     << path << "\": " << strerror(errno));
   }
@@ -457,7 +457,9 @@ std::string ReadFile(const std::string& file) {
   }
   contents.resize(in.tellg());
   in.seekg(0, std::ios::beg);
-  in.read(&contents[0], contents.size());
+  if (!contents.empty()) {
+    in.read(&contents[0], contents.size());
+  }
   in.close();
   return(contents);
 }
@@ -587,7 +589,7 @@ Result<std::string> FindFile(const std::string& path,
         }
         return true;
       });
-  if (!res.ok()) {
+  if (!res.has_value()) {
     return "";
   }
   return ret;
@@ -605,7 +607,7 @@ Result<void> WalkDirectory(
     callback(file_path);
     if (DirectoryExists(file_path)) {
       auto res = WalkDirectory(file_path, callback);
-      if (!res.ok()) {
+      if (!res.has_value()) {
         return res;
       }
     }

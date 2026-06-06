@@ -41,7 +41,7 @@ class CreateSessionDescriptionObserverIntermediate
 
   void OnSuccess(webrtc::SessionDescriptionInterface* desc) override {
     auto res = controller_.OnCreateSDPSuccess(desc);
-    if (!res.ok()) {
+    if (!res.has_value()) {
       LOG(ERROR) << res.error().FormatForEnv();
     }
   }
@@ -88,7 +88,8 @@ ConnectionController::ConnectionController(
     ConnectionController::Observer& observer)
     : sig_handler_(sig_handler),
       connection_builder_(connection_builder),
-      observer_(observer) {}
+      observer_(observer),
+      shutting_down_(false) {}
 
 void ConnectionController::CreateOffer() {
   // No memory leak here because this is a ref counted object and the
@@ -113,11 +114,16 @@ Result<void> ConnectionController::RequestOffer(
 }
 
 void ConnectionController::FailConnection(const std::string& message) {
+  if (shutting_down_) {
+    // Don't bother signaling the error during connection teardown
+    LOG(ERROR) << message;
+    return;
+  }
   Json::Value reply;
   reply["type"] = "error";
   reply["error"] = message;
   auto res = sig_handler_.SendMessage(reply);
-  if (!res.ok()) {
+  if (!res.has_value()) {
     LOG(ERROR) << res.error().FormatForEnv();
   }
   observer_.OnConnectionStateChange(CF_ERR(message));
@@ -188,6 +194,7 @@ Result<void> ConnectionController::OnErrorMsg(const std::string& msg) {
 
 Result<void> ConnectionController::OnCreateSDPSuccess(
     webrtc::SessionDescriptionInterface* desc) {
+  CF_EXPECT(!shutting_down_, "Operation aborted during connection teardown.");
   std::string offer_str;
   desc->ToString(&offer_str);
   std::string sdp_type = desc->type();
@@ -222,6 +229,11 @@ void ConnectionController::OnSetLocalDescriptionFailure(
 
 void ConnectionController::OnSetRemoteDescriptionComplete(
     const webrtc::RTCError& error) {
+  if (shutting_down_) {
+    LOG(WARNING) << "OnSetRemoteDescriptionComplete aborted on "
+                 << "connection teardown";
+    return;
+  }
   if (!error.ok()) {
     // The remote description was rejected, can't connect to device.
     FailConnection(ToString(error.type()) + std::string(": ") +
@@ -260,7 +272,7 @@ ConnectionController::ThisAsSetRemoteSDPObserver() {
 
 void ConnectionController::HandleSignalingMessage(const Json::Value& msg) {
   auto result = HandleSignalingMessageInner(msg);
-  if (!result.ok()) {
+  if (!result.has_value()) {
     LOG(ERROR) << result.error().FormatForEnv();
     FailConnection(result.error().Message());
   }
@@ -402,7 +414,7 @@ void ConnectionController::OnIceCandidate(
   reply["candidate"] = candidate_sdp;
 
   auto res = sig_handler_.SendMessage(reply);
-  if (!res.ok()) {
+  if (!res.has_value()) {
     LOG(ERROR) << res.error().FormatForEnv();
   }
 }

@@ -81,8 +81,10 @@ void WriteEFIEnvironment(const CuttlefishConfig::InstanceSpecific& instance,
       partition_str +
           "load virtio 0:${devplist} ${loadaddr} efi/boot/bootaa64.efi "
           "&& bootefi ${loadaddr} ${fdtcontroladdr}; "
+          "load virtio 0:${devplist} ${loadaddr} efi/boot/bootx64.efi && "
+          "bootefi ${loadaddr} ${fdtcontroladdr}; "
           "load virtio 0:${devplist} ${loadaddr} efi/boot/bootia32.efi && "
-          "bootefi ${loadaddr} ${fdtcontroladdr};"
+          "bootefi ${loadaddr} ${fdtcontroladdr}; "
           "load virtio 0:${devplist} ${loadaddr} efi/boot/bootriscv64.efi && "
           "bootefi ${loadaddr} ${fdtcontroladdr}",
       instance, env);
@@ -161,8 +163,9 @@ Result<void> PrepareBootEnvImage(
   // args need to be passed in via the uboot env. This won't be an issue for
   // protect kvm which is running a kernel with bootconfig support.
   if (!instance.bootconfig_supported()) {
-    auto bootconfig_args =
-        CF_EXPECT(BootconfigArgsFromConfig(config, instance));
+    std::map<std::string, std::string> builtin_bootconfig_args;
+    auto bootconfig_args = CF_EXPECT(
+        BootconfigArgsFromConfig(config, instance, builtin_bootconfig_args));
 
     // "androidboot.hardware" kernel parameter has changed to "hardware" in
     // bootconfig and needs to be replaced before being used in the kernel

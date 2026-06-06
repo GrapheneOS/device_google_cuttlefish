@@ -55,10 +55,6 @@ PRODUCT_COPY_FILES += \
 PRODUCT_PRODUCT_PROPERTIES += \
     ro.boot.uwbcountrycode=US
 
-PRODUCT_SYSTEM_PROPERTIES += \
-    ro.sys.hibernate_enabled=1 \
-    ro.sys.swap_storage_device=/dev/block/vda19
-
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/car_core_hardware.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/car_core_hardware.xml \
     frameworks/native/data/etc/android.hardware.broadcastradio.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.broadcastradio.xml \
@@ -71,17 +67,26 @@ PRODUCT_COPY_FILES += \
     device/google/cuttlefish/shared/auto/preinstalled-packages-product-car-cuttlefish.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/sysconfig/preinstalled-packages-product-car-cuttlefish.xml
 
 # Install automotive specific battery health HAL
-PRODUCT_PACKAGES += \
+LOCAL_HEALTH_PRODUCT_PACKAGE := \
     android.hardware.health-service.automotive \
-    android.hardware.health-service.automotive_recovery \
+    android.hardware.health-service.automotive_recovery
 
 # Include display settings for an auto device.
 PRODUCT_COPY_FILES += \
     device/google/cuttlefish/shared/auto/display_settings.xml:$(TARGET_COPY_OUT_VENDOR)/etc/display_settings.xml
 
-# Include the fstab needed for suspend to disk
+ENABLE_HIBERNATION_SWAP ?= false
+ifeq ($(ENABLE_HIBERNATION_SWAP), true)
+PRODUCT_PRODUCT_PROPERTIES += \
+    ro.sys.hibernate_enabled=1 \
+    ro.sys.swap_storage_device=/dev/block/vda19
+
 PRODUCT_COPY_FILES += \
     device/google/cuttlefish/shared/auto/hibernation_swap/fstab.hibernationswap:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.hibernationswap
+
+# Ensure the hibernation swap image is built
+droidcore: $(PRODUCT_OUT)/hibernation_swap.img
+endif
 
 # vehicle HAL
 ifeq ($(LOCAL_VHAL_PRODUCT_PACKAGE),)
@@ -91,7 +96,7 @@ endif
 PRODUCT_PACKAGES += $(LOCAL_VHAL_PRODUCT_PACKAGE)
 
 # Set car power policy daemon connect to VHAL timeout to 60s for emulator (default is 5s).
-PRODUCT_SYSTEM_PROPERTIES += cppd.connectvhal.Timeoutmillis=60000
+PRODUCT_PRODUCT_PROPERTIES += cppd.connectvhal.Timeoutmillis=60000
 
 # Ethernet setup script for vehicle HAL
 ENABLE_AUTO_ETHERNET ?= true
@@ -124,13 +129,54 @@ PRODUCT_PACKAGES += android.hardware.automotive.can-service
 PRODUCT_PACKAGES += android.hardware.macsec-service
 PRODUCT_PACKAGES += wpa_supplicant_macsec
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/macsec/wpa_supplicant_macsec.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wpa_supplicant_macsec.conf \
+    $(LOCAL_PATH)/macsec/wpa_supplicant_macsec.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wpa_supplicant_macsec.conf
+
+ifeq ($(ENABLE_AUTO_ETHERNET), true)
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/macsec/init.wpa_supplicant_macsec_ns.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.wpa_supplicant_macsec_ns.rc
+else
+PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/macsec/init.wpa_supplicant_macsec.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.wpa_supplicant_macsec.rc
+endif
 
 # Occupant Awareness HAL
 PRODUCT_PACKAGES += android.hardware.automotive.occupant_awareness@1.0-service
 include packages/services/Car/car_product/occupant_awareness/OccupantAwareness.mk
 BOARD_SEPOLICY_DIRS += packages/services/Car/car_product/occupant_awareness/sepolicy
+
+ENABLE_CARTELEMETRY_SERVICE ?= true
+USE_EMULATED_CAMERA2_HAL_AUTO ?= true
+
+$(call add_soong_config_namespace,emulated_camera)
+$(call soong_config_set_bool,emulated_camera,use_emulated_camera2_hal_auto,$(USE_EMULATED_CAMERA2_HAL_AUTO))
+
+# Whether to use the External Camera Provider HAL, which is used to detect V4L2
+# camera devices visible to the guest from the host using virtio-media.
+USE_CAMERA2_V4L2_HAL ?= false
+
+ifeq ($(USE_EMULATED_CAMERA2_HAL_AUTO), true)
+ENABLE_CAMERA_SERVICE := true
+PRODUCT_SOONG_NAMESPACES += hardware/google/camera/devices/EmulatedCamera
+PRODUCT_PACKAGES += com.google.emulated.camera.provider.hal
+
+PRODUCT_COPY_FILES += \
+frameworks/native/data/etc/android.hardware.camera.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.xml \
+device/google/cuttlefish/shared/auto/camera/ExampleSharedSessionConfiguration.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/shared_session_config.xml
+
+BOARD_SEPOLICY_DIRS += device/google/cuttlefish/shared/auto/sepolicy/camera
+endif
+
+ifeq ($(USE_CAMERA2_V4L2_HAL), true)
+ENABLE_CAMERA_SERVICE := true
+
+PRODUCT_PACKAGES += android.hardware.camera.provider-V1-external-service
+BOARD_SEPOLICY_DIRS += device/google/cuttlefish/shared/auto/sepolicy/camera
+DEVICE_MANIFEST_FILE += device/google/cuttlefish/shared/auto/camera/android.hardware.camera.provider-V1-external-service.xml
+PRODUCT_COPY_FILES += \
+    frameworks/native/data/etc/android.hardware.camera.external.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.external.xml \
+    device/google/cuttlefish/shared/auto/camera/external_camera_config.xml:$(TARGET_COPY_OUT_VENDOR)/etc/external_camera_config.xml \
+    device/google/cuttlefish/shared/auto/camera/ExampleSharedSessionConfiguration.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/shared_session_config.xml
+endif
 
 # EVS
 # By default, we enable EvsManager, a sample EVS app, and a mock EVS HAL implementation.
@@ -143,7 +189,6 @@ ENABLE_EVS_SERVICE ?= true
 ENABLE_MOCK_EVSHAL ?= true
 ENABLE_CAREVSSERVICE_SAMPLE ?= true
 ENABLE_SAMPLE_EVS_APP ?= true
-ENABLE_CARTELEMETRY_SERVICE ?= true
 
 ifeq ($(ENABLE_MOCK_EVSHAL), true)
 CUSTOMIZE_EVS_SERVICE_PARAMETER := true
@@ -165,11 +210,30 @@ DEVICE_PACKAGE_OVERLAYS += device/google/cuttlefish/shared/auto/overlay
 PRODUCT_PACKAGES += CarServiceOverlayCuttleFish
 GOOGLE_CAR_SERVICE_OVERLAY += CarServiceOverlayCuttleFishGoogle
 
-PRODUCT_PACKAGES += ConnectivityOverlayCuttleFish
-GOOGLE_CAR_SERVICE_OVERLAY += ConnectivityOverlayCuttleFishGoogle
+PRODUCT_PACKAGES += ConnectivityOverlayCuttleFish ConnectivityOverlayCuttleFishGoogle
 
 TARGET_BOARD_INFO_FILE ?= device/google/cuttlefish/shared/auto/android-info.txt
 BOARD_BOOTCONFIG += androidboot.hibernation_resume_device=259:3
 
-# TODO (b/405655265) Remove once the BT issue is fixed
-BOARD_BOOTCONFIG += androidboot.cuttlefish_service_bluetooth_checker=false
+# Telephony: Use Minradio RIL instead of Cuttlefish RIL
+TARGET_USES_CF_RILD := false
+PRODUCT_PACKAGES += com.android.hardware.radio.minradio.virtual
+PRODUCT_PACKAGES += ConnectivityOverlayMinradio
+
+# Disable thread network
+CF_VENDOR_NO_THREADNETWORK := true
+
+# Disable light HAL
+LOCAL_ENABLE_LIGHT := false
+
+# Wifi setup
+PRODUCT_PACKAGES += wifi_on
+
+# Auto CF target is configured to use Configurable Audio Policy Engine if vendor audio configuration
+# flag is not set. However, to prevent fallback on common cuttlefish audio configuration files, make
+# use of the vendor flag even for default cuttlefish auto config.
+LOCAL_USE_VENDOR_AUDIO_CONFIGURATION ?= false
+ifeq ($(LOCAL_USE_VENDOR_AUDIO_CONFIGURATION),false)
+LOCAL_USE_VENDOR_AUDIO_CONFIGURATION := true
+$(call inherit-product, device/google/cuttlefish/shared/auto/audio_policy_engine.mk)
+endif

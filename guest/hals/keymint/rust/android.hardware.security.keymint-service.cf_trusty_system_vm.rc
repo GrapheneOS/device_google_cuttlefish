@@ -1,0 +1,4 @@
+# Trigger for KeyMint in VM on Cuttlefish
+# The service definition is now managed by the system partition.
+on post-fs
+    setprop trusty.security_vm.keymint.enabled 1

@@ -24,6 +24,8 @@
 #include <android-base/strings.h>
 #include <json/json.h>
 
+#include <google/protobuf/text_format.h>
+
 #include "common/libs/utils/files.h"
 #include "common/libs/utils/flags_validator.h"
 #include "host/libs/vm_manager/crosvm_manager.h"
@@ -198,6 +200,14 @@ bool CuttlefishConfig::InstanceSpecific::use_bootloader() const {
 };
 
 // vectorized and moved system image files into instance specific
+static constexpr char kImagesDir[] = "images_dir";
+std::string CuttlefishConfig::InstanceSpecific::images_dir() const {
+  return (*Dictionary())[kImagesDir].asString();
+}
+void CuttlefishConfig::MutableInstanceSpecific::set_images_dir(
+    const std::string& dir) {
+  (*Dictionary())[kImagesDir] = dir;
+}
 static constexpr char kBootImage[] = "boot_image";
 std::string CuttlefishConfig::InstanceSpecific::boot_image() const {
   return (*Dictionary())[kBootImage].asString();
@@ -822,11 +832,43 @@ int CuttlefishConfig::InstanceSpecific::modem_simulator_sim_type() const {
 }
 
 static constexpr char kGpuMode[] = "gpu_mode";
-std::string CuttlefishConfig::InstanceSpecific::gpu_mode() const {
-  return (*Dictionary())[kGpuMode].asString();
+GpuMode CuttlefishConfig::InstanceSpecific::gpu_mode() const {
+  Result<GpuMode> gpu_mode_result =
+      GpuModeFromString((*Dictionary())[kGpuMode].asString());
+  // The value should be already be validated via `set_gpu_mode` and is only a
+  // string internally.  No need for a `Result` on every getter call
+  CHECK(gpu_mode_result.has_value());
+  return *gpu_mode_result;
 }
-void CuttlefishConfig::MutableInstanceSpecific::set_gpu_mode(const std::string& name) {
-  (*Dictionary())[kGpuMode] = name;
+void CuttlefishConfig::MutableInstanceSpecific::set_gpu_mode(GpuMode mode) {
+  (*Dictionary())[kGpuMode] = GpuModeString(mode);
+}
+
+static constexpr char kGpuModeCandidates[] = "gpu_mode_candidates";
+std::vector<GpuMode> CuttlefishConfig::InstanceSpecific::gpu_mode_candidates()
+    const {
+  auto json_candidates = (*Dictionary())[kGpuModeCandidates];
+  CHECK(json_candidates.isArray())
+      << "Unexpected type for 'gpu_mode_candidates'.";
+
+  std::vector<GpuMode> candidates;
+
+  for (auto& json_candidate : json_candidates) {
+    CHECK(json_candidate.isString())
+        << "Unexpected type for 'gpu_mode_candidate'.";
+    Result<GpuMode> candidate = GpuModeFromString(json_candidate.asString());
+    CHECK(candidate.has_value());
+    candidates.push_back(*candidate);
+  }
+  return candidates;
+}
+void CuttlefishConfig::MutableInstanceSpecific::set_gpu_mode_candidates(
+    const std::vector<GpuMode>& candidates) {
+  Json::Value json_candidates(Json::arrayValue);
+  for (GpuMode candidate : candidates) {
+    json_candidates.append(Json::Value(GpuModeString(candidate)));
+  }
+  (*Dictionary())[kGpuModeCandidates] = json_candidates;
 }
 
 static constexpr char kGpuAngleFeatureOverridesEnabled[] =
@@ -1685,6 +1727,15 @@ void CuttlefishConfig::MutableInstanceSpecific::set_wifi_tap_name(
   (*Dictionary())[kWifiTapName] = wifi_tap_name;
 }
 
+static constexpr char kHasWifi[] = "has_wifi_card";
+bool CuttlefishConfig::InstanceSpecific::has_wifi_card() const {
+  return (*Dictionary())[kHasWifi].asBool();
+}
+void CuttlefishConfig::MutableInstanceSpecific::set_has_wifi_card(
+    bool has_wifi_card) {
+  (*Dictionary())[kHasWifi] = has_wifi_card;
+}
+
 static constexpr char kWifiBridgeName[] = "wifi_bridge_name";
 std::string CuttlefishConfig::InstanceSpecific::wifi_bridge_name() const {
   return (*Dictionary())[kWifiBridgeName].asString();
@@ -1746,6 +1797,35 @@ std::string CuttlefishConfig::InstanceSpecific::ethernet_ipv6() const {
 void CuttlefishConfig::MutableInstanceSpecific::set_ethernet_ipv6(
     const std::string& ip) {
   (*Dictionary())[kEthernetIPV6] = ip;
+}
+
+static constexpr char kHasBluetooth[] = "has_bluetooth";
+bool CuttlefishConfig::InstanceSpecific::has_bluetooth() const {
+  return (*Dictionary())[kHasBluetooth].asBool();
+}
+void CuttlefishConfig::MutableInstanceSpecific::set_has_bluetooth(
+    bool has_bluetooth) {
+  (*Dictionary())[kHasBluetooth] = has_bluetooth;
+}
+
+static constexpr char kRequiresHostBluetoothConnector[] =
+    "enable_host_bluetooth_connector";
+bool CuttlefishConfig::InstanceSpecific::enable_host_bluetooth_connector()
+    const {
+  return (*Dictionary())[kRequiresHostBluetoothConnector].asBool();
+}
+void CuttlefishConfig::MutableInstanceSpecific::
+    set_enable_host_bluetooth_connector(bool enable_host_bluetooth) {
+  (*Dictionary())[kRequiresHostBluetoothConnector] = enable_host_bluetooth;
+}
+
+static constexpr char kEnableHostUwbConnector[] = "enable_host_uwb_connector";
+bool CuttlefishConfig::InstanceSpecific::enable_host_uwb_connector() const {
+  return (*Dictionary())[kEnableHostUwbConnector].asBool();
+}
+void CuttlefishConfig::MutableInstanceSpecific::set_enable_host_uwb_connector(
+    bool enable_host_uwb) {
+  (*Dictionary())[kEnableHostUwbConnector] = enable_host_uwb;
 }
 
 static constexpr char kUseAllocd[] = "use_allocd";
@@ -2096,13 +2176,22 @@ void CuttlefishConfig::MutableInstanceSpecific::set_wifi_mac_prefix(
   (*Dictionary())[kWifiMacPrefix] = wifi_mac_prefix;
 }
 
-static constexpr char kStartVhalProxyServer[] = "start_vhal_proxy_server";
-void CuttlefishConfig::MutableInstanceSpecific::set_start_vhal_proxy_server(
-    bool start_vhal_proxy_server) {
-  (*Dictionary())[kStartVhalProxyServer] = start_vhal_proxy_server;
+static constexpr char kEnableVhalProxyServer[] = "enable_vhal_proxy_server";
+void CuttlefishConfig::MutableInstanceSpecific::set_enable_vhal_proxy_server(
+    bool enable_vhal_proxy_server) {
+  (*Dictionary())[kEnableVhalProxyServer] = enable_vhal_proxy_server;
 }
-bool CuttlefishConfig::InstanceSpecific::start_vhal_proxy_server() const {
-  return (*Dictionary())[kStartVhalProxyServer].asBool();
+bool CuttlefishConfig::InstanceSpecific::enable_vhal_proxy_server() const {
+  return (*Dictionary())[kEnableVhalProxyServer].asBool();
+}
+
+static constexpr char kVhalProxyServerPort[] = "vhal_proxy_server_port";
+void CuttlefishConfig::MutableInstanceSpecific::set_vhal_proxy_server_port(
+    int port) {
+  (*Dictionary())[kVhalProxyServerPort] = port;
+}
+int CuttlefishConfig::InstanceSpecific::vhal_proxy_server_port() const {
+  return (*Dictionary())[kVhalProxyServerPort].asInt();
 }
 
 static constexpr char kAudioOutputStreamsCount[] = "audio_output_streams_count";
@@ -2112,6 +2201,24 @@ void CuttlefishConfig::MutableInstanceSpecific::set_audio_output_streams_count(
 }
 int CuttlefishConfig::InstanceSpecific::audio_output_streams_count() const {
   return (*Dictionary())[kAudioOutputStreamsCount].asInt();
+}
+
+static constexpr char kAudioSettingsTextProto[] = "audio_settings_textproto";
+void CuttlefishConfig::MutableInstanceSpecific::set_audio_settings(
+    const ::cuttlefish::config::Audio& audio_settings) {
+  std::string textproto;
+  google::protobuf::TextFormat::PrintToString(audio_settings, &textproto);
+  (*Dictionary())[kAudioSettingsTextProto] = std::move(textproto);
+}
+std::optional<::cuttlefish::config::Audio>
+CuttlefishConfig::InstanceSpecific::audio_settings() const {
+  if (!Dictionary()->isMember(kAudioSettingsTextProto)) {
+    return std::nullopt;
+  }
+  cuttlefish::config::Audio audio_settings;
+  CHECK(google::protobuf::TextFormat::ParseFromString(
+      (*Dictionary())[kAudioSettingsTextProto].asString(), &audio_settings));
+  return audio_settings;
 }
 
 std::string CuttlefishConfig::InstanceSpecific::factory_reset_protected_path() const {
