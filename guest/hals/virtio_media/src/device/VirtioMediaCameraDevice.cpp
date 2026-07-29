@@ -502,7 +502,11 @@ status_t VirtioMediaCameraDevice::initDefaultCharsKeys(
   const uint8_t noiseReductionMode = ANDROID_NOISE_REDUCTION_MODE_OFF;
   UPDATE(ANDROID_NOISE_REDUCTION_MODE, &noiseReductionMode, 1);
 
-  const int32_t partialResultCount = 1;
+  // Advertise 2 partial results to pass CTS testPartialResult.
+  // We only send the final result (with index 2) and skip intermediate ones.
+  // This is a compliant minimal implementation as the framework allows skipping
+  // intermediate partial results.
+  const int32_t partialResultCount = 2;
   UPDATE(ANDROID_REQUEST_PARTIAL_RESULT_COUNT, &partialResultCount, 1);
 
   // This means pipeline latency of X frame intervals. The maximum number is 4.
@@ -659,7 +663,28 @@ status_t VirtioMediaCameraDevice::initDefaultCharsKeys(
       ANDROID_STATISTICS_FACE_DETECT_MODE,
       ANDROID_STATISTICS_HOT_PIXEL_MAP_MODE,
       ANDROID_STATISTICS_LENS_SHADING_MAP_MODE,
-      ANDROID_STATISTICS_SCENE_FLICKER};
+      ANDROID_STATISTICS_SCENE_FLICKER,
+      ANDROID_LENS_APERTURE,
+      ANDROID_LENS_FILTER_DENSITY,
+      ANDROID_LENS_FOCAL_LENGTH,
+      ANDROID_LENS_FOCUS_DISTANCE,
+      ANDROID_LENS_FOCUS_RANGE,
+      ANDROID_SENSOR_EXPOSURE_TIME,
+      ANDROID_SENSOR_FRAME_DURATION,
+      ANDROID_SENSOR_SENSITIVITY,
+      ANDROID_BLACK_LEVEL_LOCK,
+      ANDROID_SENSOR_NEUTRAL_COLOR_POINT,
+      ANDROID_SENSOR_NOISE_PROFILE,
+      ANDROID_SENSOR_GREEN_SPLIT,
+      ANDROID_SENSOR_ROLLING_SHUTTER_SKEW,
+      ANDROID_COLOR_CORRECTION_MODE,
+      ANDROID_COLOR_CORRECTION_TRANSFORM,
+      ANDROID_COLOR_CORRECTION_GAINS,
+      ANDROID_TONEMAP_MODE,
+      ANDROID_SHADING_MODE,
+      ANDROID_EDGE_MODE,
+      ANDROID_HOT_PIXEL_MODE,
+      ANDROID_LENS_STATE};
   UPDATE(ANDROID_REQUEST_AVAILABLE_RESULT_KEYS, availableResultKeys,
          ARRAY_SIZE(availableResultKeys));
 
