@@ -578,6 +578,12 @@ Result<std::vector<MonitorCommand>> CrosvmManager::StartCommands(
     crosvm_cmd.AddKvmPath(config.kvm_path());
   }
 
+  // A pkvm guest needs to boot at virtual EL2; crosvm verifies host support
+  // (KVM_CAP_ARM_EL2, GICv3 irqchip) and fails to start otherwise.
+  if (instance.enable_pkvm()) {
+    crosvm_cmd.Cmd().AddParameter("--nested=on");
+  }
+
   if (!instance.smt()) {
     crosvm_cmd.Cmd().AddParameter("--no-smt");
   }
@@ -637,7 +643,14 @@ Result<std::vector<MonitorCommand>> CrosvmManager::StartCommands(
   }
 
   if (instance.hwcomposer() != kHwComposerNone) {
-    const bool pmem_disabled = instance.mte() || !instance.use_pmem();
+    // pmem is disabled for pkvm guests: the pmem backing files are mmap'd
+    // MAP_SHARED, and host writeback of storage-backed pages triggers
+    // mmu-notifiers that arm64 KVM currently handles by tearing down the
+    // guest's entire shadow stage-2 instead of a range-scoped invalidation
+    // (see the nested_mmu reverse-mapping TODO in arch/arm64/kvm/mmu.c),
+    // which makes the guest extremely slow.
+    const bool pmem_disabled =
+        instance.mte() || instance.enable_pkvm() || !instance.use_pmem();
     if (!pmem_disabled && FileExists(instance.hwcomposer_pmem_path())) {
       crosvm_cmd.Cmd().AddParameter("--pmem=path=",
                                     instance.hwcomposer_pmem_path());
@@ -727,7 +740,8 @@ Result<std::vector<MonitorCommand>> CrosvmManager::StartCommands(
   }
 #endif
 
-  const bool pmem_disabled = instance.mte() || !instance.use_pmem();
+  const bool pmem_disabled =
+      instance.mte() || instance.enable_pkvm() || !instance.use_pmem();
   if (!pmem_disabled && FileExists(instance.access_kregistry_path())) {
     crosvm_cmd.Cmd().AddParameter("--pmem=path=",
                                   instance.access_kregistry_path());
@@ -897,8 +911,10 @@ Result<std::vector<MonitorCommand>> CrosvmManager::StartCommands(
     crosvm_cmd.AddHvcSink();
   }
 
-  // /dev/hvc13 is vacant, feel free to use
-  crosvm_cmd.AddHvcSink();
+  // /dev/hvc13 = Weaver
+  crosvm_cmd.AddHvcReadWrite(
+      instance.PerInstanceInternalPath("weaver_fifo_vm.out"),
+      instance.PerInstanceInternalPath("weaver_fifo_vm.in"));
 
   // /dev/hvc14 = MCU CONTROL
   if (instance.mcu()["control"]["type"].asString() == "serial") {
