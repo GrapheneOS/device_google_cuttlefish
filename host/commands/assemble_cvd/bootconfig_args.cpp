@@ -40,6 +40,9 @@ using vm_manager::QemuManager;
 
 namespace {
 
+constexpr char kBluetoothChecker[] =
+    "androidboot.cuttlefish_service_bluetooth_checker";
+
 static constexpr std::string_view kLegacyBoardBootconfigKeysShared[] = {
     "androidboot.hardware",
     "androidboot.vendor.apex.com.google.emulated.camera.provider.hal",
@@ -48,7 +51,6 @@ static constexpr std::string_view kLegacyBoardBootconfigKeysShared[] = {
 };
 
 static constexpr std::string_view kLegacyBoardBootconfigKeysAuto[] = {
-    "androidboot.cuttlefish_service_bluetooth_checker",
     "androidboot.hibernation_resume_device",
 
     // Used by `sdv_ivi_cf` targets.
@@ -119,6 +121,7 @@ Result<void> ValidateBoardBootconfigKeys(
   std::vector<std::string> allowed_args(
       std::begin(kLegacyBoardBootconfigKeysShared),
       std::end(kLegacyBoardBootconfigKeysShared));
+  allowed_args.emplace_back(kBluetoothChecker);
   if (type == cuttlefish::DeviceType::Auto) {
     allowed_args.insert(allowed_args.end(),
                         std::begin(kLegacyBoardBootconfigKeysAuto),
@@ -358,13 +361,8 @@ Result<std::unordered_map<std::string, std::string>> BootconfigArgsFromConfig(
             "com.google.emulated.camera.provider.hal";
   }
 
-  if (instance.device_type() == cuttlefish::DeviceType::Auto) {
-    if (!builtin_bootconfig_args.count(
-            "androidboot.cuttlefish_service_bluetooth_checker")) {
-      // # TODO (b/405655265) Remove once the BT issue is fixed
-      bootconfig_args["androidboot.cuttlefish_service_bluetooth_checker"] =
-          "false";
-    }
+  if (!builtin_bootconfig_args.count(kBluetoothChecker)) {
+    bootconfig_args[kBluetoothChecker] = "false";
   }
 
   if (!instance.vcpu_config_path().empty()) {
